@@ -133,11 +133,13 @@ export function startAutonomousEngine() {
   state.isInitialized = true;
   appendLog('👑 TEMU VIP ERP AUTONOMOUS ENGINE INITIALIZED (ZERO-TOUCH)');
 
-  // 1. كل 30 دقيقة: الحصاد ومزامنة الطلبيات
+  // 1. كل 30 دقيقة: الحصاد للمتجرين B و A ومزامنة الطلبيات
   cron.schedule('*/30 * * * *', async () => {
-    await runScriptAutonomous('NIGHT_HARVEST', 'scripts/night_harvest_v2.js', [], 10 * 60 * 1000);
+    await runScriptAutonomous('NIGHT_HARVEST_B', 'scripts/night_harvest_v2.js', ['--hours=24', '--store=B'], 10 * 60 * 1000);
+    await runScriptAutonomous('NIGHT_HARVEST_A', 'scripts/night_harvest_v2.js', ['--hours=24', '--store=A'], 10 * 60 * 1000);
     await syncOrdersEndpoint();
   });
+
 
   // 2. كل 6 ساعات (الدقيقة 05): خط الإنتاج الكامل لمتجر B VIP (3.0x)
   cron.schedule('5 */6 * * *', async () => {
