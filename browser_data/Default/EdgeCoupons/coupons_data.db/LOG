@@ -1,0 +1,6 @@
+2026/08/26-19:20:55.990 2ac0 Reusing MANIFEST C:\Users\B512\Desktop\temu-erp\temu-erp\browser_data\Default\EdgeCoupons/coupons_data.db/MANIFEST-000001
+2026/08/26-19:20:55.991 2ac0 Recovering log #10
+2026/08/26-19:20:55.991 2ac0 Reusing old log C:\Users\B512\Desktop\temu-erp\temu-erp\browser_data\Default\EdgeCoupons/coupons_data.db/000010.log 
+2026/08/26-19:20:56.054 1c70 Level-0 table #14: started
+2026/08/26-19:20:56.059 1c70 Level-0 table #14: 683376 bytes OK
+2026/08/26-19:20:56.066 1c70 Delete type=0 #10

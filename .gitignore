@@ -39,3 +39,18 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+# Dependencies & Build
+node_modules/
+.next/
+out/
+
+# Environment & Secrets (خط أحمر)
+.env
+.env.local
+.env*.local
+
+# Local Data, Cookies & Logs
+data/
+logs/
+*.log
+
