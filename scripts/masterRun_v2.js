@@ -24,18 +24,28 @@ const manualScoutUrl = rawArgs.find(arg => arg.startsWith('http'));
 const isHeadless = rawArgs.includes('--headless');
 const isGuillotine = rawArgs.includes('--guillotine');
 
-const AUTO_NICHES = {
+// 🎯 قاموس النيتشات الذكي (اكتب أي كلمة صينية أو إنجليزية وسيحولها النظام تلقائياً إلى رابط بحث 1688 مرتب بالأكثر مبيعاً)
+const NICHE_KEYWORDS = {
+  // 👑 Store B (VIP Empire - 3.0x): سلع عالية القيمة، تقنية، ديكور فاخر، وأدوات ذكية
   B: [
-    'https://1688.com', // Smart Home VIP
-    'https://1688.com', // Car Tech Gadgets
-    'https://1688.com', // Premium Kitchen Tools
-    'https://1688.com', // Desk Setup & Organizers
+    '智能家居',         // Smart Home Devices (أجهزة المنزل الذكي)
+    '车载黑科技',       // Car Tech Gadgets (إكسسوارات السيارات الذكية)
+    '创意厨房神器',     // Premium Kitchen Tools (أدوات المطبخ المبتكرة)
+    '办公桌收纳神器',   // Desk Setup & Organizers (تنظيم المكتب والسيت أب)
+    '户外露营装备',     // Outdoor & Camping Gear (معدات التخييم والرحلات)
+    '咖啡器具套装',     // Coffee & Espresso Accessories (أدوات القهوة المختصة)
+    '智能健康按摩仪',   // Smart Massagers & Wellness (أجهزة التدليك والعناية)
+    '浴室高级收纳架',   // Luxury Bathroom Organizers (منظمات الحمام الفاخرة)
   ],
+
+  // ⚡ Store A (Radar Dropship - 1.8x): سلع تريندي، استهلاكية سريعة الدوران
   A: [
-    'https://1688.com', // Everyday Trending Gadgets
-    'https://1688.com', // Mobile Accessories
-    'https://1688.com', // Pet Accessories
-    'https://1688.com', // Beauty & Grooming Tools
+    '百货日用品创意',   // Trending Everyday Gadgets (أدوات يومية مبتكرة)
+    '手机配件创意',     // Mobile & MagSafe Accessories (إكسسوارات الهواتف)
+    '宠物智能用品',     // Pet Accessories & Toys (مستلزمات الحيوانات الأليفة)
+    '美妆工具收纳',     // Beauty & Makeup Tools (أدوات التجميل)
+    '儿童益智玩具',     // Educational Kids Toys (ألعاب تعليمية للأطفال)
+    '家居清洁神器',     // Home Cleaning Gadgets (أدوات التنظيف الذكية)
   ]
 };
 
@@ -48,14 +58,20 @@ function getNextAutoUrl(store) {
     }
   } catch {}
 
-  const list = AUTO_NICHES[store] || AUTO_NICHES.B;
+  const list = NICHE_KEYWORDS[store] || NICHE_KEYWORDS.B;
   const idx = (state[store] || 0) % list.length;
+  const keyword = list[idx];
   state[store] = idx + 1;
 
   fs.mkdirSync(path.dirname(stateFile), { recursive: true });
   fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));
-  return list[idx];
+
+  logger.info(`🎯 [AUTO-NICHE] Selected Keyword #${idx + 1}/${list.length} for Store ${store}: "${keyword}"`);
+  
+  // البحث في 1688 مع الترتيب حسب الأكثر مبيعاً (sortType=va_sales)
+  return `https://1688.com{encodeURIComponent(keyword)}&sortType=va_sales`;
 }
+
 
 let currentChild = null;
 
