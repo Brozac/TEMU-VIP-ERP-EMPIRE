@@ -1,0 +1,61 @@
+-- ============================================================================
+-- 👑 TEMU VIP EMPIRE — DATABASE MIGRATION v3.5 (Zero-Defect & JIT Ready)
+-- Safe to run multiple times without losing any existing data.
+-- ============================================================================
+
+-- 1. استكمال جميع الأعمدة المتقدمة في جدول المنتجات (products)
+ALTER TABLE products ADD COLUMN IF NOT EXISTS store_type VARCHAR(10) DEFAULT 'B';
+ALTER TABLE products ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT true;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS product_details JSONB DEFAULT '{}'::jsonb;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS category_id VARCHAR(100);
+ALTER TABLE products ADD COLUMN IF NOT EXISTS spu_id VARCHAR(100);
+ALTER TABLE products ADD COLUMN IF NOT EXISTS temu_goods_id VARCHAR(100);
+ALTER TABLE products ADD COLUMN IF NOT EXISTS temu_published_at TIMESTAMP;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS temu_sync_required BOOLEAN DEFAULT true;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS temu_last_error TEXT;
+
+-- إنشاء فهارس لتسريع عمليات النشر والبحث حسب المتجر
+CREATE INDEX IF NOT EXISTS idx_products_store_active ON products(store_type, is_active);
+CREATE INDEX IF NOT EXISTS idx_products_temu_sync ON products(store_type, temu_sync_required) WHERE is_active = true;
+
+-- 2. التأكد من وجود جدول المبيعات والأرباح الصافية (temu_sales)
+CREATE TABLE IF NOT EXISTS temu_sales (
+    id SERIAL PRIMARY KEY,
+    order_id VARCHAR(100) NOT NULL,
+    sku VARCHAR(50) NOT NULL,
+    quantity INTEGER NOT NULL DEFAULT 1,
+    gross_revenue DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
+    platform_fee DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
+    cogs DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
+    net_profit DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
+    order_status VARCHAR(50) DEFAULT 'Completed',
+    order_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    store_type VARCHAR(10) DEFAULT 'B',
+    UNIQUE(order_id, sku)
+);
+
+CREATE INDEX IF NOT EXISTS idx_temu_sales_sku_date ON temu_sales(sku, order_date);
+CREATE INDEX IF NOT EXISTS idx_temu_sales_store ON temu_sales(store_type);
+
+-- 3. تحديث زناد أتمتة المخزون ليفعّل المزامنة الفورية مع Temu عند استلام بضاعة JIT
+CREATE OR REPLACE FUNCTION update_stock_on_po_available()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF NEW.status = 'Available' AND OLD.status IS DISTINCT FROM 'Available' THEN
+        UPDATE products
+        SET stock_quantity = stock_quantity + NEW.quantity,
+            temu_sync_required = true,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE sku = NEW.sku;
+    END IF;
+    
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS po_status_update_trigger ON purchase_orders;
+
+CREATE TRIGGER po_status_update_trigger
+AFTER UPDATE OF status ON purchase_orders
+FOR EACH ROW
+EXECUTE FUNCTION update_stock_on_po_available();

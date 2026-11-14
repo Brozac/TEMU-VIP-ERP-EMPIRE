@@ -1,61 +1,32 @@
 @echo off
-chcp 65001 >nul
-title 👑 TEMU VIP ERP EMPIRE — v2.0 Full Pipeline
-color 0A
-
-echo ═══════════════════════════════════════════════════════════════
-echo   👑 TEMU VIP ERP EMPIRE — AUTOMATED PIPELINE v2.0
-echo   Algeria ^| China Supply Chain ^| Zero-Defect Mindset
-echo ═══════════════════════════════════════════════════════════════
-echo.
-echo [PHASE 1] 1688 Sniper V2 (Extract + Gemini AI + DB Inject)
-echo [PHASE 2] Spy Bot (Temu Market Intelligence)
-echo [PHASE 3] Sales Sync (Profit calculation for Store B)
-echo [PHASE 4] Export V2 (Temu-compatible SPU/SKU CSV)
-echo [PHASE 5] API Publisher (Direct Temu Listing with Image Uploads)
-echo [PHASE 6] Customs Inspector (Zero-Defect CSV Cleanup)
-echo.
-echo Press any key to ignite the pipeline...
-pause >nul
-cls
-
+title TEMU VIP ERP EMPIRE - AUTONOMOUS CORE (ZERO-TOUCH)
 cd /d "%~dp0"
 
-:: Check Node.js
-node --version >nul 2>&1
-if errorlevel 1 (
-    echo ❌ Node.js is not installed or not in PATH!
-    pause
-    exit /b 1
+echo ========================================================
+echo   👑 TEMU VIP ERP EMPIRE — BOOTING AUTONOMOUS SYSTEM
+echo ========================================================
+
+:: 1. انتظار 15 ثانية لضمان جاهزية الشبكة وخدمة PostgreSQL بعد إقلاع الويندوز
+echo [1/3] Waiting 15s for Windows services and PostgreSQL...
+timeout /t 15 /nobreak >nul
+
+:: 2. التحقق من عدم وجود سيرفر يعمل مسبقاً على المنفذ 3000 لتفادي التعارض
+netstat -ano | findstr ":3000 " | findstr "LISTENING" >nul
+if %errorlevel%==0 (
+    echo [!] Empire Server is already running on Port 3000. Exiting duplicate boot.
+    timeout /t 5 >nul
+    exit /b 0
 )
 
-:: Check .env
-if not exist ".env" (
-    echo ⚠️  .env file not found! Creating from template...
-    copy ".env.example" ".env" >nul 2>&1
-    echo 📝 Please edit .env with your real credentials before running again.
-    pause
-    exit /b 1
-)
+:: 3. تشغيل السيرفر ومحرك الأتمتة الشامل في الخلفية
+echo [2/3] Starting Next.js ERP & Zero-Touch Autonomous Engine...
+start "TEMU_ERP_SERVER" /min cmd /c "npm run dev"
 
-:: Run the orchestrator
-echo 🚀 Starting Master Orchestrator v2.0...
-echo.
-node scripts/masterRun_v2.js
+:: 4. انتظار 8 ثوانٍ حتى يجهز السيرفر ثم فتح غرفة العمليات في المتصفح
+echo [3/3] Opening Command Center Dashboard...
+timeout /t 8 /nobreak >nul
+start http://localhost:3000/dashboard
 
-:: Run the Customs Inspector
-echo.
-echo 🕵️ Running CSV Customs Inspector...
-node scripts/clean_empty_descriptions.js
-
-echo.
-echo ═══════════════════════════════════════════════════════════════
-if %ERRORLEVEL% EQU 0 (
-    echo   ✅ PIPELINE COMPLETED SUCCESSFULLY
-    echo   Check: data/ folder for the _CLEANED.csv export
-    echo   Check: temu_output/ for AI-generated content
-) else (
-    echo   ❌ PIPELINE FAILED — Check logs above
-)
-echo ═══════════════════════════════════════════════════════════════
-pause
+echo ✅ System Boot Complete. Running in 24/7 Autonomous Mode!
+timeout /t 5 >nul
+exit /b 0
