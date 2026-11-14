@@ -1,20 +1,24 @@
 /**
- * 👑 TEMU VIP EMPIRE — 1688 SCOUT (Ultra-Resilient Windows Edition)
+ * 👑 TEMU VIP EMPIRE — 1688 SCOUT (Autonomous & Windows Workstation Edition)
  * 
  * Target: 50 products (Accepts 40+ if page 1 completes)
- * Fix: Detached Frame Navigation & Auto-Save on any unexpected stop.
+ * Supports: --headless for Zero-Touch Autonomous Engine & Telegram Captcha Alerts
  */
 
 const fs = require('fs');
 const path = require('path');
 const puppeteer = require('puppeteer-extra');
 const StealthPlugin = require('puppeteer-extra-plugin-stealth');
+const { sendTelegramAlert } = require('./utils/telegramAlert');
 
 puppeteer.use(StealthPlugin());
 
-const targetUrl = process.argv[2];
+const rawArgs = process.argv.slice(2);
+const isHeadless = rawArgs.includes('--headless');
+const targetUrl = rawArgs.find(arg => arg.startsWith('http'));
+
 const TARGET_COUNT = 50; 
-const MIN_ACCEPTABLE_COUNT = 40; // إذا وصلنا لـ 40+ وخلصت الصفحة، نعتبر الدفعة مكتملة
+const MIN_ACCEPTABLE_COUNT = 40;
 const linksFilePath = path.join(__dirname, '../data/links.txt');
 const cookiesFilePath = path.join(__dirname, '../data/cookies.json');
 
@@ -25,7 +29,6 @@ if (!targetUrl || !targetUrl.startsWith('http')) {
 
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
-// دالة الحفظ الآمن لضمان عدم ضياع أي رابط سُحب
 function saveLinksSafely(linksSet) {
     const finalLinks = Array.from(linksSet);
     if (finalLinks.length > 0) {
@@ -41,7 +44,7 @@ function saveLinksSafely(linksSet) {
 async function runScout() {
     console.log("═══════════════════════════════════════════════════════════════");
     console.log(`  🕵️‍♂️ 1688 SCOUT ACTIVE — TARGET: ${TARGET_COUNT} PRODUCTS`);
-    console.log(`  🖥️ Mode: VISIBLE BROWSER (Windows Workstation)`);
+    console.log(`  🖥️ Mode: ${isHeadless ? 'HEADLESS AUTONOMOUS (Background)' : 'VISIBLE BROWSER (Windows Workstation)'}`);
     console.log("═══════════════════════════════════════════════════════════════\n");
 
     let browser;
@@ -50,10 +53,10 @@ async function runScout() {
     try {
         console.log('  🌐 Launching stealth browser...');
         browser = await puppeteer.launch({
-            headless: false, // 🛡️ مرئي دائماً في الميكرو باش تشوف واش يصرى
-            defaultViewport: null,
+            headless: isHeadless ? 'new' : false,
+            defaultViewport: isHeadless ? { width: 1440, height: 900 } : null,
             args: [
-                '--start-maximized',
+                isHeadless ? '--window-size=1440,900' : '--start-maximized',
                 '--disable-blink-features=AutomationControlled',
                 '--no-sandbox',
                 '--disable-dev-shm-usage'
@@ -64,7 +67,6 @@ async function runScout() {
         const page = pages.length > 0 ? pages[0] : await browser.newPage();
         page.setDefaultNavigationTimeout(60000);
 
-        // ─── 🍪 استعادة الجلسة ───
         if (fs.existsSync(cookiesFilePath)) {
             try {
                 const cookiesRaw = fs.readFileSync(cookiesFilePath, 'utf8').trim();
@@ -86,6 +88,22 @@ async function runScout() {
         console.log('  ⏳ Waiting 12s for DOM hydration & anti-bot check...');
         await sleep(12000);
 
+        const currentUrl = page.url();
+        const pageTitle = await page.title();
+        if (
+            currentUrl.includes('://1688.com') ||
+            currentUrl.includes('punish') ||
+            pageTitle.includes('验证码') ||
+            pageTitle.includes('登录')
+        ) {
+            console.error('  🚨 [CAPTCHA / LOGIN BLOCK] 1688 session expired or captcha triggered!');
+            await sendTelegramAlert(
+                '🚨 *تنبيه عاجل: كابتشا أو انتهاء جلسة 1688!*\n\nتوقف الصياد الآلي لأن موقع 1688 طلب تسجيل الدخول أو حل كابتشا.\n👉 افتح لوحة التحكم وشغّل *Run 1688 Scout* يدوياً لمرة واحدة لحل الكابتشا وتجديد الكوكيز.'
+            );
+            process.exitCode = 2;
+            return;
+        }
+
         let scrollAttempts = 0;
         let staleCount = 0;
         let lastSize = 0;
@@ -94,9 +112,8 @@ async function runScout() {
 
         while (productLinks.size < TARGET_COUNT && scrollAttempts < 30) {
             try {
-                // سحب الروابط بدون التأثر بالـ Detached Frame
                 const links = await page.evaluate(() => {
-                    const anchors = Array.from(document.querySelectorAll('a[href*="detail.1688.com/offer/"]'));
+                    const anchors = Array.from(document.querySelectorAll('a[href*="://1688.com"]'));
                     return anchors
                         .map(a => a.href ? a.href.split('?')[0] : null)
                         .filter(href => href && href.includes('.html'));
@@ -115,24 +132,20 @@ async function runScout() {
             console.log(`  🎯 Harvested: [${productLinks.size}/${TARGET_COUNT}] links`);
             if (productLinks.size >= TARGET_COUNT) break;
 
-            // إذا تكرر نفس العدد عدة مرات (توقفت الصفحة عن إعطاء سلع جديدة)
             if (productLinks.size === lastSize) {
                 staleCount++;
             } else {
                 staleCount = 0;
             }
 
-            // 🛡️ القاعدة الذهبية: إذا وصلنا لـ 40+ وتوقفت الصفحة، نعتبر الدفعة ناجحة ونخرج بلا كراش
             if (productLinks.size >= MIN_ACCEPTABLE_COUNT && staleCount >= 4) {
                 console.log(`\n  ✨ Page 1 completed with ${productLinks.size} items! Excellent batch size.`);
                 break;
             }
 
-            // التمرير التدريجي الذكي
             await page.evaluate(() => window.scrollBy(0, 800));
-            await sleep(2000); // 🛡️ التأخير التكتيكي
+            await sleep(2000);
 
-            // محاولة الانتقال للصفحة التالية بأمان تام إذا كان العداد أقل من 40
             if (staleCount === 5 && productLinks.size < MIN_ACCEPTABLE_COUNT) {
                 console.log('  ➡️ Attempting clean switch to Next Page (下一页)...');
                 try {
@@ -158,10 +171,12 @@ async function runScout() {
             scrollAttempts++;
         }
 
-        // حفظ ما تم جمعه بنجاح
-        saveLinksSafely(productLinks);
+        const saved = saveLinksSafely(productLinks);
+        if (!saved && isHeadless) {
+            await sendTelegramAlert('⚠️ *تنبيه الكشاف:* تم فتح صفحة 1688 ولكن تم سحب 0 رابط. يرجى فحص صلاحية الكوكيز.');
+            process.exitCode = 1;
+        }
 
-        // ─── 🍪 حفظ الكوكيز للجلسة القادمة ───
         try {
             const currentCookies = await page.cookies();
             const outputCookieDir = path.dirname(cookiesFilePath);
@@ -176,8 +191,11 @@ async function runScout() {
 
     } catch (error) {
         console.error('\n  ⚠️ Warning during scout:', error.message);
-        // حتى لو صرا كراش، نحفظ الروابط الموجودة في الذاكرة
         saveLinksSafely(productLinks);
+        if (isHeadless) {
+            await sendTelegramAlert(`💥 *خطأ في كشاف 1688:*\n\`${error.message}\``);
+        }
+        process.exitCode = 1;
     } finally {
         if (browser) {
             console.log('  🔌 Closing browser cleanly...');

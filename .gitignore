@@ -54,3 +54,5 @@ data/
 logs/
 *.log
 
+browser_data/
+logs/

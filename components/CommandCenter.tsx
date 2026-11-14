@@ -2,12 +2,22 @@
 
 import { useState, useRef, useEffect } from 'react';
 
+interface EngineStatus {
+  isInitialized: boolean;
+  isPaused: boolean;
+  isBusy: boolean;
+  currentTask: string | null;
+  lastRun: Record<string, string>;
+  recentLogs: string[];
+}
+
 export default function CommandCenter({ activeStore = 'B' }: { activeStore: string }) {
   const [logs, setLogs] = useState<string[]>([]);
   const [isRunning, setIsRunning] = useState(false);
   const [currentTask, setCurrentTask] = useState<string>('');
   const [scoutUrl, setScoutUrl] = useState('');
   const [isPurgeReady, setIsPurgeReady] = useState(false);
+  const [engineStatus, setEngineStatus] = useState<EngineStatus | null>(null);
   
   const terminalEndRef = useRef<HTMLDivElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -16,7 +26,37 @@ export default function CommandCenter({ activeStore = 'B' }: { activeStore: stri
     terminalEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [logs]);
 
-  // 📡 دالة قراءة البث المباشر
+  const fetchEngineStatus = async () => {
+    try {
+      const res = await fetch('/api/engine-status');
+      if (res.ok) {
+        const data = await res.json();
+        setEngineStatus(data);
+      }
+    } catch {}
+  };
+
+  useEffect(() => {
+    fetchEngineStatus();
+    const interval = setInterval(fetchEngineStatus, 10000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const toggleAutonomousPause = async () => {
+    if (!engineStatus) return;
+    try {
+      const res = await fetch('/api/engine-status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ isPaused: !engineStatus.isPaused }),
+      });
+      if (res.ok) {
+        const updated = await res.json();
+        setEngineStatus(updated);
+      }
+    } catch {}
+  };
+
   const readStream = async (primaryUrl: string, fallbackUrl?: string) => {
     setIsRunning(true);
     abortControllerRef.current = new AbortController();
@@ -67,7 +107,6 @@ export default function CommandCenter({ activeStore = 'B' }: { activeStore: stri
       abortControllerRef.current = null;
     }
   };
-
   const killCurrentProcess = () => {
     if (abortControllerRef.current) {
       setLogs(prev => [...prev, '⚠️ Aborting process and running taskkill...']);
@@ -75,7 +114,6 @@ export default function CommandCenter({ activeStore = 'B' }: { activeStore: stri
     }
   };
 
-  // ─── العمليات الأساسية ───
   const launchScout = () => {
     if (!scoutUrl || isRunning) return;
     setCurrentTask('1688 Scout');
@@ -117,7 +155,6 @@ export default function CommandCenter({ activeStore = 'B' }: { activeStore: stri
     if (!execute && success) setIsPurgeReady(true);
   };
 
-  // ─── 🛠️ تشغيل الأسلحة الجانبية (Tactical Utilities) ───
   const runUtility = (action: 'reprocess' | 'spy' | 'csv-sync') => {
     if (isRunning) return;
     
@@ -137,14 +174,67 @@ export default function CommandCenter({ activeStore = 'B' }: { activeStore: stri
 
   return (
     <div className="mb-8 bg-white p-6 rounded-2xl shadow-sm border border-gray-200">
-      
+
+      {/* 🤖 0. شريط مراقبة محرك الأتمتة الشامل (Zero-Touch Autonomous Daemon) */}
+      <div className="mb-4 p-3.5 rounded-xl bg-gray-950 text-white border border-gray-800 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <span className="relative flex h-3 w-3">
+            {engineStatus && !engineStatus.isPaused ? (
+              <>
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500"></span>
+              </>
+            ) : (
+              <span className="relative inline-flex rounded-full h-3 w-3 bg-amber-500"></span>
+            )}
+          </span>
+          <div>
+            <div className="text-xs font-extrabold tracking-wide flex items-center gap-2">
+              <span>🤖 ZERO-TOUCH AUTONOMOUS ENGINE</span>
+              <span className={`text-[10px] px-2 py-0.5 rounded font-bold ${
+                engineStatus?.isPaused 
+                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' 
+                  : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+              }`}>
+                {engineStatus?.isPaused ? 'PAUSED' : '24/7 ACTIVE'}
+              </span>
+            </div>
+            <div className="text-[11px] text-gray-400 mt-0.5 font-mono">
+              {engineStatus?.isBusy 
+                ? `⚡ Running Now: ${engineStatus.currentTask}` 
+                : '🕒 Auto-Schedule: Harvest (30m) • Temu Sync (15m) • Store B/A Pipeline (6h) • Guillotine (Fri 03:00)'}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {engineStatus && engineStatus.recentLogs.length > 0 && (
+            <button
+              onClick={() => setLogs(prev => [...prev, ...engineStatus.recentLogs.slice(0, 15).reverse()])}
+              className="bg-gray-800 hover:bg-gray-700 text-gray-200 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer"
+            >
+              📜 View Auto-Logs
+            </button>
+          )}
+          <button
+            onClick={toggleAutonomousPause}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+              engineStatus?.isPaused
+                ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                : 'bg-gray-800 hover:bg-rose-600 text-gray-200 hover:text-white'
+            }`}
+          >
+            {engineStatus?.isPaused ? '▶️ Resume Auto-Pilot' : '⏸️ Pause Auto-Pilot'}
+          </button>
+        </div>
+      </div>
       {/* 🎯 1. شريط إدخال رابط 1688 */}
       <div className="mb-4 bg-gray-50/80 p-3.5 rounded-xl border border-gray-200 flex flex-col sm:flex-row gap-3">
         <div className="relative flex-1">
           <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-400">🔗</span>
           <input 
             type="text" 
-            placeholder="Paste 1688 category or offer URL (https://s.1688.com/...)..." 
+            placeholder="Paste 1688 category or offer URL (https://1688.com...)..." 
             value={scoutUrl}
             onChange={(e) => setScoutUrl(e.target.value)} 
             disabled={isRunning}
@@ -172,7 +262,6 @@ export default function CommandCenter({ activeStore = 'B' }: { activeStore: stri
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* المشرط الجراحي */}
           <button
             onClick={() => runUtility('reprocess')}
             disabled={isRunning}
@@ -182,7 +271,6 @@ export default function CommandCenter({ activeStore = 'B' }: { activeStore: stri
             <span>💉</span> Fix Empty Descs (AI)
           </button>
 
-          {/* رادار التجسس */}
           <button
             onClick={() => runUtility('spy')}
             disabled={isRunning}
@@ -192,7 +280,6 @@ export default function CommandCenter({ activeStore = 'B' }: { activeStore: stri
             <span>👁️</span> Temu Spy Bot
           </button>
 
-          {/* استيراد المبيعات بالـ CSV كـ Fallback */}
           <button
             onClick={() => runUtility('csv-sync')}
             disabled={isRunning}
