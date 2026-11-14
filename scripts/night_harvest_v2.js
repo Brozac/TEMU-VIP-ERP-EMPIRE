@@ -1,12 +1,10 @@
 /**
- * 👑 TEMU VIP EMPIRE — NIGHT HARVEST v3.0 (Zero-Defect Financial Sync)
+ * 👑 TEMU VIP EMPIRE — NIGHT HARVEST v3.5 (JIT Auto-PO & Zero-Defect Financial Sync)
  * 
- * Role: Fetches settled orders, calculates COGS, platform fees, and real NET PROFIT.
- * Architecture:
- *   - Shared Developer App Credentials (APP_KEY, APP_SECRET)
- *   - Dedicated Store Tokens & Mall IDs (Store A vs Store B)
- *   - Zero Long-Transaction: External API calls decoupled from Postgres execution.
- *   - Real Multiplier Cost Model (Store B 3.0x vs Store A 1.8x)
+ * Role:
+ *   1. Fetches settled orders, calculates COGS, platform fees, and real NET PROFIT.
+ *   2. JIT ENGINE: Automatically generates a Purchase Order (PO) in `purchase_orders`
+ *      for every new paid order & sends an instant Telegram alert with 1688 link + RMB cost.
  */
 
 const { Pool } = require('pg');
@@ -15,8 +13,9 @@ const crypto = require('crypto');
 const path = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 const logger = require('./utils/logger');
+const { sendTelegramAlert } = require('./utils/telegramAlert');
 
-const BASE_URL = process.env.TEMU_BASE_URL || 'https://openapi-b-global.temu.com/openapi/router';
+const BASE_URL = process.env.TEMU_BASE_URL || 'https://temu.com';
 
 const CONFIG = {
   rateLimitMs: 400,
@@ -106,7 +105,6 @@ async function callAPI(apiType, data, creds, retry = 0) {
   }
 }
 
-// تطبيع التواريخ لتفادي أخطاء الألفية
 function parseTemuDate(rawTime) {
   if (!rawTime) return new Date();
   if (typeof rawTime === 'number') {
@@ -115,7 +113,6 @@ function parseTemuDate(rawTime) {
   const parsed = new Date(rawTime);
   return isNaN(parsed.getTime()) ? new Date() : parsed;
 }
-
 // ─── 4. جلب جميع الطلبات للنافذة الزمنية ───
 async function fetchAllOrders(startTime, endTime, creds) {
   const allOrders = [];
@@ -151,13 +148,13 @@ async function fetchAllOrders(startTime, endTime, creds) {
   return allOrders;
 }
 
-// ─── 5. المحرك المالي الرئيسي (Harvest Pipeline) ───
+// ─── 5. المحرك المالي الرئيسي + محرك أوامر الشراء JIT ───
 async function harvest() {
   const hoursArg = process.argv.find(a => a.startsWith('--hours='));
   const HARVEST_HOURS = hoursArg ? parseInt(hoursArg.split('=')[1], 10) : CONFIG.defaultHours;
   
   const storeArg = process.argv.find(a => a.startsWith('--store='));
-  const TARGET_STORE = storeArg ? storeArg.split('=')[1].toUpperCase() : (process.env.STORE_TYPE || 'B');
+  const TARGET_STORE = storeArg ? storeArg.split('=').toUpperCase() : (process.env.STORE_TYPE || 'B');
 
   const creds = getStoreCredentials(TARGET_STORE);
 
@@ -167,7 +164,7 @@ async function harvest() {
   }
 
   logger.info('══════════════════════════════════════════════════');
-  logger.info(`  💰 NIGHT HARVEST v3.0 ACTIVE — STORE [${TARGET_STORE}]`);
+  logger.info(`  💰 NIGHT HARVEST v3.5 (JIT MODE) — STORE [${TARGET_STORE}]`);
   logger.info(`  🕒 Time Window: Last ${HARVEST_HOURS} Hours | Multiplier: ${creds.multiplier}x`);
   logger.info('══════════════════════════════════════════════════');
 
@@ -175,23 +172,23 @@ async function harvest() {
   const windowStart = new Date(now.getTime() - HARVEST_HOURS * 60 * 60 * 1000);
   const startTime = Math.floor(windowStart.getTime() / 1000);
   const endTime = Math.floor(now.getTime() / 1000);
+  const rmbRate = parseFloat(process.env.RMB_EXCHANGE_RATE) || 7.20;
 
   try {
-    // 🛡️ المرحلة الأولى: جمع البيانات الخارجية في الذاكرة (بدون حجز الداتابيز)
+    // 🛡️ المرحلة الأولى: جمع البيانات الخارجية في الذاكرة
     const orders = await fetchAllOrders(startTime, endTime, creds);
     if (orders.length === 0) {
       logger.info(`ℹ️ No orders found in the last ${HARVEST_HOURS} hours for Store [${TARGET_STORE}].`);
       return;
     }
 
-    logger.info(`🔍 Processing financials for ${orders.length} orders...`);
+    logger.info(`🔍 Processing financials & JIT triggers for ${orders.length} orders...`);
     const salesRecords = [];
-    let skippedCount = 0;
 
     for (let i = 0; i < orders.length; i++) {
       const order = orders[i];
       const orderId = order.order_id || order.orderId || order.order_sn;
-      if (!orderId) { skippedCount++; continue; }
+      if (!orderId) continue;
 
       try {
         await sleep(CONFIG.rateLimitMs);
@@ -199,7 +196,7 @@ async function harvest() {
         const detailKey = Object.keys(detailRes).find(k => k.includes('detail') || k.includes('order'));
         const detail = detailRes[detailKey] || detailRes;
         const skuList = detail?.sku_list || detail?.skus || detail?.items || [];
-        if (!skuList.length) { skippedCount++; continue; }
+        if (!skuList.length) continue;
 
         await sleep(CONFIG.rateLimitMs);
         let grossRevenue = 0;
@@ -211,7 +208,7 @@ async function harvest() {
           const amount = amountRes[amountKey] || amountRes;
           grossRevenue = parseFloat(amount?.total_amount || amount?.gross_revenue || amount?.order_amount || 0);
           platformFee = parseFloat(amount?.platform_fee || amount?.fee || amount?.commission || 0);
-        } catch (amountErr) {
+        } catch {
           grossRevenue = skuList.reduce((sum, s) => 
             sum + (parseFloat(s.price || s.sku_price || 0) * parseInt(s.quantity || s.num || 1, 10)), 0);
         }
@@ -237,7 +234,6 @@ async function harvest() {
           const feeShare = platformFee * valueRatio;
           const actualSellingPrice = quantity > 0 ? (revenueShare / quantity) : 0;
           
-          // حفظ البيانات في المصفوفة لمعالجتها لاحقاً دفعة واحدة
           salesRecords.push({
             orderId: String(orderId),
             skuSn,
@@ -253,12 +249,9 @@ async function harvest() {
         }
       } catch (err) {
         logger.error(`Order ${orderId} processing error:`, { error: err.message });
-        skippedCount++;
       }
     }
-
-    // 🛡️ المرحلة الثانية: حقن البيانات في PostgreSQL في عملية واحدة سريعة جداً (Fast Commit)
-    logger.info(`💾 Ingesting ${salesRecords.length} sales line items into Database...`);
+    // 🛡️ المرحلة الثانية: حقن المبيعات وتوليد أوامر الشراء الفورية (JIT Auto-PO)
     const client = await pool.connect();
 
     let totalRevenue = 0;
@@ -266,26 +259,40 @@ async function harvest() {
     let totalCogs = 0;
     let totalFees = 0;
     let totalSynced = 0;
+    const newJitAlerts = [];
 
     try {
       await client.query('BEGIN');
 
       for (const item of salesRecords) {
-        // جلب التكلفة المرجعية من قاعدة بيانات المنتجات
         const prodRes = await client.query(
-          'SELECT selling_price, store_type FROM products WHERE sku = $1',
+          'SELECT title, selling_price, store_type, product_details FROM products WHERE sku = $1',
           [item.skuSn]
         );
 
         let referencePrice = item.skuPrice;
         let actualStore = item.storeType;
+        let source1688Url = 'Check Dashboard';
+        let supplierName = '1688 JIT Supplier';
 
         if (prodRes.rows.length > 0) {
-          referencePrice = parseFloat(prodRes.rows[0].selling_price) || item.skuPrice;
-          actualStore = prodRes.rows[0].store_type || item.storeType;
+          const prod = prodRes.rows[0];
+          referencePrice = parseFloat(prod.selling_price) || item.skuPrice;
+          actualStore = prod.store_type || item.storeType;
+
+          if (prod.product_details) {
+            const details = typeof prod.product_details === 'string' 
+              ? JSON.parse(prod.product_details) 
+              : prod.product_details;
+            if (details.source_url || details.url || details.link_1688) {
+              source1688Url = details.source_url || details.url || details.link_1688;
+            }
+            if (details.supplier_name) {
+              supplierName = details.supplier_name;
+            }
+          }
         }
 
-        // 🛡️ حساب التكلفة الصافية بناءً على مضاعف المتجر الحقيقي (Store B: 3.0x | Store A: 1.8x)
         const activeMultiplier = actualStore === 'B' 
           ? (parseFloat(process.env.STORE_B_MULTIPLIER) || 3.0)
           : (parseFloat(process.env.STORE_A_MULTIPLIER) || 1.8);
@@ -293,11 +300,11 @@ async function harvest() {
         const unitCost = referencePrice > 0 ? (referencePrice / activeMultiplier) : (item.actualSellingPrice / activeMultiplier);
         const skuCogs = unitCost * item.quantity;
         
-        // الأرباح الصافية الحقيقية بعد الرسوم والتكلفة
         let netProfit = item.revenueShare - item.feeShare - skuCogs;
-        
-        // إذا كانت الطلبية مسترجعة (Refunded)، يتم تسجيل الأرباح كخسارة لرسوم المنصة فقط
-        if (item.orderStatus.toLowerCase().includes('refund')) {
+        const lowerStatus = item.orderStatus.toLowerCase();
+        const isCancelledOrRefunded = lowerStatus.includes('refund') || lowerStatus.includes('cancel');
+
+        if (lowerStatus.includes('refund')) {
           netProfit = -item.feeShare;
         }
 
@@ -330,6 +337,39 @@ async function harvest() {
           actualStore
         ]);
 
+        // ⚡ محرك JIT: توليد أمر شراء فوري تلقائي لأي طلبية جديدة غير ملغاة
+        if (!isCancelledOrRefunded && prodRes.rows.length > 0) {
+          const cleanOrderSuffix = item.orderId.slice(-8);
+          const jitPoNumber = `JIT-${actualStore}-${cleanOrderSuffix}-${item.skuSn}`.substring(0, 48);
+
+          const poInsertRes = await client.query(`
+            INSERT INTO purchase_orders (
+              po_number, sku, supplier_name, quantity, unit_cost, total_cost, status, order_date
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, 'JIT - Buy Now (1688)', CURRENT_DATE)
+            ON CONFLICT (po_number) DO NOTHING
+            RETURNING po_number
+          `, [
+            jitPoNumber,
+            item.skuSn,
+            supplierName,
+            item.quantity,
+            unitCost.toFixed(2),
+            skuCogs.toFixed(2)
+          ]);
+
+          if (poInsertRes.rows.length > 0) {
+            const unitCostRmb = (unitCost * rmbRate).toFixed(1);
+            newJitAlerts.push(
+              `📦 *PO:* \`${jitPoNumber}\` | *Store ${actualStore}*\n` +
+              `• *SKU:* \`${item.skuSn}\` (الكمية: *${item.quantity}*)\n` +
+              `• *التكلفة المستهدفة:* $${unitCost.toFixed(2)} (~¥${unitCostRmb} RMB)\n` +
+              `• *الربح الصافي المتوقع:* +$${netProfit.toFixed(2)}\n` +
+              `• *رابط 1688:* ${source1688Url}`
+            );
+          }
+        }
+
         totalSynced++;
         totalRevenue += item.revenueShare;
         totalProfit += netProfit;
@@ -345,13 +385,20 @@ async function harvest() {
       client.release();
     }
 
+    // 📲 إرسال إشعارات JIT الفورية إلى تيليجرام
+    if (newJitAlerts.length > 0) {
+      logger.info(`🚨 [JIT ENGINE] Generated ${newJitAlerts.length} new Purchase Orders! Sending Telegram alert...`);
+      await sendTelegramAlert(
+        `🚨 *طلبية JIT جديدة — مطلوب الشراء الفوري من 1688!*\n\n` +
+        newJitAlerts.join('\n\n────────────────────\n\n')
+      );
+    }
+
     const marginPct = totalRevenue > 0 ? ((totalProfit / totalRevenue) * 100).toFixed(1) : '0.0';
     logger.info('══════════════════════════════════════════════════');
-    logger.info(`  🎉 HARVEST COMPLETED SUCCESSFULLY FOR [${TARGET_STORE}]`);
-    logger.info(`  📦 Synced Lines:  ${totalSynced} items`);
+    logger.info(`  🎉 HARVEST & JIT SYNC COMPLETED FOR [${TARGET_STORE}]`);
+    logger.info(`  📦 Synced Lines:  ${totalSynced} | New JIT POs: ${newJitAlerts.length}`);
     logger.info(`  💵 Gross Revenue: $${totalRevenue.toFixed(2)}`);
-    logger.info(`  🏭 Total COGS:    $${totalCogs.toFixed(2)}`);
-    logger.info(`  🏷️ Platform Fees: $${totalFees.toFixed(2)}`);
     logger.info(`  👑 NET PROFIT:    $${totalProfit.toFixed(2)} (Margin: ${marginPct}%)`);
     logger.info('══════════════════════════════════════════════════');
 

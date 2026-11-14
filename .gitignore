@@ -1,58 +1,33 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
-
-# dependencies
+# Dependencies & Next.js Build
 /node_modules
 /.pnp
 .pnp.*
-.yarn/*
-!.yarn/patches
-!.yarn/plugins
-!.yarn/releases
-!.yarn/versions
-
-# testing
-/coverage
-
-# next.js
 /.next/
 /out/
-
-# production
 /build
 
-# misc
-.DS_Store
-*.pem
+# Environment & API Secrets (خط أحمر - يمنع رفع المفاتيح)
+.env
+.env*
+!.env.example
 
-# debug
+# Browser Sessions, Cookies & Local Data (حماية جلسات 1688)
+/browser_data/
+/data/
+/temu_output/
+
+# Logs & Runtime Diagnostics
+/logs/
+*.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-.pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
-.env*
-
-# vercel
-.vercel
-
-# typescript
+# OS & IDE Files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
 *.tsbuildinfo
 next-env.d.ts
-# Dependencies & Build
-node_modules/
-.next/
-out/
-
-# Environment & Secrets (خط أحمر)
-.env
-.env.local
-.env*.local
-
-# Local Data, Cookies & Logs
-data/
-logs/
-*.log
-
-browser_data/
-logs/
+nul

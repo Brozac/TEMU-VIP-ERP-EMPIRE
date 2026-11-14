@@ -1,14 +1,14 @@
 /**
- * 👑 TEMU VIP EMPIRE — THE GUILLOTINE v3.0 (Zero-Defect Dead Stock Purger)
+ * 👑 TEMU VIP EMPIRE — THE GUILLOTINE v3.5 (JIT-Shielded Dead Stock Purger)
  * 
  * File: GUILLOTINE_FRIDAY_v2.js
  * Role: Cleans non-performing listings (< 3 sales in 7 days, older than 7 days)
  * 
  * Features:
+ *   - JIT Active PO Shield: Never deletes products with open/pending Purchase Orders
  *   - Isolated Store Tokens & Mall IDs (Store A vs Store B)
  *   - Financial Protection: Never deletes historical records from temu_sales
- *   - Decoupled API calls (No long-lived open transactions)
- *   - Safe Dry-Run Mode (Requires --execute to perform actual deletion)
+ *   - Decoupled API calls & Telegram Friday Report
  */
 
 const fs = require('fs');
@@ -18,6 +18,7 @@ const crypto = require('crypto');
 const axios = require('axios');
 require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 const logger = require('./utils/logger');
+const { sendTelegramAlert } = require('./utils/telegramAlert');
 
 // ─── 1. استخراج الإعدادات والمتجر النشط ───
 const rawArgs = process.argv.slice(2);
@@ -25,11 +26,11 @@ const storeArg = rawArgs.find(arg => arg.startsWith('--store='));
 const targetStore = storeArg ? storeArg.split('=')[1].toUpperCase() : (process.argv[2] && !process.argv[2].startsWith('--') ? process.argv[2].toUpperCase() : 'B');
 const isExecuteMode = rawArgs.includes('--execute');
 
-const BASE_URL = process.env.TEMU_BASE_URL || 'https://openapi-b-global.temu.com/openapi/router';
+const BASE_URL = process.env.TEMU_BASE_URL || 'https://temu.com';
 const RATE_LIMIT_MS = 400;
 const MAX_RETRIES = 3;
-const SALES_THRESHOLD = 3;  // أقل من 3 مبيعات يعتبر سلعة ميتة
-const AGE_DAYS = 7;         // عمر السلعة أكثر من أسبوع
+const SALES_THRESHOLD = 3;
+const AGE_DAYS = 7;
 
 if (targetStore !== 'A' && targetStore !== 'B') {
     logger.error("❌ Invalid store type! Use 'A' or 'B'.");
@@ -117,7 +118,6 @@ async function callTemuAPI(apiType, businessData, creds, retryCount = 0) {
     }
 }
 
-// ─── دوال الحذف وإلغاء القائمة ───
 async function delistFromTemu(goodsId, creds) {
     return callTemuAPI('bg.local.goods.sale.status.set', { goods_id: String(goodsId), status: '0' }, creds);
 }
@@ -125,8 +125,7 @@ async function delistFromTemu(goodsId, creds) {
 async function deleteFromTemu(goodsId, creds) {
     return callTemuAPI('temu.local.goods.delete', { goods_id: String(goodsId) }, creds);
 }
-
-// ─── محرك المقصلة الرئيسي ───
+// ─── محرك المقصلة الرئيسي (محمي بدرع JIT) ───
 async function runGuillotine() {
     const creds = getStoreCredentials(targetStore);
     const DATA_DIR = path.join(__dirname, '../data');
@@ -135,15 +134,15 @@ async function runGuillotine() {
     const exportPath = path.join(DATA_DIR, `TEMU_EXECUTION_LIST_STORE_${targetStore}_${new Date().toISOString().split('T')[0]}.csv`);
 
     logger.info('══════════════════════════════════════════════════');
-    logger.info(`  🪓 THE GUILLOTINE v3.0 ACTIVE — STORE [${targetStore}]`);
+    logger.info(`  🪓 THE GUILLOTINE v3.5 (JIT-SHIELDED) — STORE [${targetStore}]`);
     logger.info(`  ⚙️ Execution Mode: ${isExecuteMode ? 'LIVE PURGE (Executing Deletions)' : 'DRY RUN (Simulation Only)'}`);
-    logger.info(`  🎯 Target: Age > ${AGE_DAYS} days and Sales < ${SALES_THRESHOLD}`);
+    logger.info(`  🎯 Target: Age > ${AGE_DAYS} days, Sales < ${SALES_THRESHOLD}, & Zero Active JIT POs`);
     logger.info('══════════════════════════════════════════════════');
 
     const client = await pool.connect();
 
     try {
-        // 1. مسح قاعدة البيانات بحثاً عن المنتجات الميتة
+        // 1. مسح قاعدة البيانات مع استثناء المنتجات التي لديها أوامر شراء JIT نشطة
         const query = `
             SELECT 
                 p.sku, 
@@ -156,6 +155,11 @@ async function runGuillotine() {
             WHERE p.created_at <= CURRENT_DATE - INTERVAL '${AGE_DAYS} days'
               AND p.store_type = $1
               AND p.is_active = true
+              AND NOT EXISTS (
+                  SELECT 1 FROM purchase_orders po 
+                  WHERE po.sku = p.sku 
+                    AND UPPER(po.status) NOT IN ('RECEIVED', 'AVAILABLE', 'CANCELLED')
+              )
             GROUP BY p.sku, p.title, p.temu_goods_id
             HAVING 
                 COALESCE(SUM(CASE WHEN s.order_date >= CURRENT_DATE - INTERVAL '7 days' AND s.order_status != 'Refunded' THEN s.quantity ELSE 0 END), 0) < $2
@@ -166,7 +170,7 @@ async function runGuillotine() {
         const deadProducts = result.rows;
 
         if (deadProducts.length === 0) {
-            logger.info(`🛡️ Zero dead products found in Store [${targetStore}]. Catalog is highly optimized.`);
+            logger.info(`🛡️ Zero dead products found in Store [${targetStore}]. Catalog is highly optimized (JIT-protected).`);
             return;
         }
 
@@ -217,8 +221,7 @@ async function runGuillotine() {
             }
         }
 
-        // 🛡️ المرحلة الثانية: تنظيف قاعدة البيانات المحلية بسرعة البرق
-        // نحذف من products فقط ولا نحذف من temu_sales لحماية التاريخ المالي
+        // 🛡️ المرحلة الثانية: تنظيف قاعدة البيانات المحلية (مع حماية temu_sales)
         const productsToDelete = [
             ...withTemuId.filter(p => !failedApiSkus.has(p.sku)),
             ...withoutTemuId
@@ -228,7 +231,6 @@ async function runGuillotine() {
 
         await client.query('BEGIN');
         for (const p of productsToDelete) {
-            // 🛡️ الحفاظ الصارم على السجلات المالية وتطهير جدول المنتجات فقط
             await client.query('DELETE FROM products WHERE sku = $1', [p.sku]);
             dbPurged++;
 
@@ -251,12 +253,21 @@ async function runGuillotine() {
 
         fs.writeFileSync(exportPath, headers + rows, 'utf8');
 
+        // 4. إرسال تقرير المقصلة إلى تيليجرام
+        await sendTelegramAlert(
+            `🪓 *تقرير المقصلة الأسبوعية (Store ${targetStore})*\n` +
+            `• *المنتجات الميتة المحذوفة:* ${dbPurged}\n` +
+            `• *حُذفت من Temu API:* ${apiDeleted}\n` +
+            `• *حماية JIT & المبيعات:* 100% نشطة`
+        );
+
         logger.info('══════════════════════════════════════════════════');
         logger.info(`  ✅ THE GUILLOTINE PROTOCOL EXECUTED`);
         logger.info(`  🎯 Dead Products:   ${deadProducts.length}`);
         logger.info(`  📡 Temu API Purged: ${apiDeleted}`);
         logger.info(`  ⚠️ API Failures:    ${apiFailed}`);
         logger.info(`  🗑️ Local DB Purged: ${dbPurged}`);
+        logger.info(`  🛡️ JIT POs Shield:  100% PROTECTED`);
         logger.info(`  💰 Financial Sales: 100% PRESERVED in temu_sales`);
         logger.info(`  📄 Audit Report:    ${path.basename(exportPath)}`);
         logger.info('══════════════════════════════════════════════════\n');
