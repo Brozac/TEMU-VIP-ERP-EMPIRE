@@ -5,14 +5,20 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
-  let body: any = {};
+  let body: Record<string, unknown> = {};
   try {
-    body = await req.json();
+    const parsed: unknown = await req.json();
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      body = parsed as Record<string, unknown>;
+    }
   } catch {
-    body = {};
+    return NextResponse.json({ error: 'Invalid JSON body.' }, { status: 400 });
   }
 
   const { confirmCode, store = 'ALL' } = body;
+  if (typeof store !== 'string' || !['A', 'B', 'ALL'].includes(store.toUpperCase())) {
+    return NextResponse.json({ error: 'Store scope must be A, B, or ALL.' }, { status: 400 });
+  }
 
   // 🛡️ صمام الأمان: مستحيل يمسح بدون كلمة السر الصريحة
   if (confirmCode !== 'NUKE_TEMU_EMPIRE') {
@@ -21,8 +27,8 @@ export async function POST(req: NextRequest) {
     }, { status: 403 });
   }
 
-  const client = await pool.connect();
   const targetStore = store.toUpperCase();
+  const client = await pool.connect();
 
   try {
     await client.query('BEGIN');
@@ -35,12 +41,11 @@ export async function POST(req: NextRequest) {
       // 🎯 فرمطة مخصصة لمتجر واحد فقط (وحماية المتجر الآخر)
       console.log(`🧹 [STORE NUKE] Wiping data for Store [${targetStore}] only...`);
       await client.query('DELETE FROM temu_sales WHERE store_type = $1', [targetStore]);
-      await client.query('DELETE FROM products WHERE store_type = $1', [targetStore]);
-      // أوامر الشراء خاصة بـ B عادة، نحذف التابع للمتجر فقط
       await client.query(`
         DELETE FROM purchase_orders 
         WHERE sku IN (SELECT sku FROM products WHERE store_type = $1)
       `, [targetStore]);
+      await client.query('DELETE FROM products WHERE store_type = $1', [targetStore]);
     } else {
       throw new Error("Invalid store scope specified.");
     }
@@ -54,10 +59,10 @@ export async function POST(req: NextRequest) {
       message: targetStore === 'ALL' ? 'Entire empire wiped clean.' : `Store ${targetStore} wiped clean.` 
     });
 
-  } catch (error: any) {
+  } catch (error: unknown) {
     await client.query('ROLLBACK').catch(() => {});
-    console.error('❌ Purge transaction failed:', error.message);
-    return NextResponse.json({ error: 'Failed to reset database', details: error.message }, { status: 500 });
+    console.error('❌ Purge transaction failed:', error instanceof Error ? error.message : error);
+    return NextResponse.json({ error: 'Failed to reset database' }, { status: 500 });
   } finally {
     client.release();
   }

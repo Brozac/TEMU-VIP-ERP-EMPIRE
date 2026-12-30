@@ -16,8 +16,22 @@ const DEFAULT_SETTINGS = {
   salesThreshold: 3,
   guillotineAgeDays: 7,
   autoHarvestHours: 24,
+  autoSyncSales: true,
   currency: 'USD'
 };
+
+function getPublicSettings(settings: Record<string, unknown>) {
+  const publicSettings = { ...settings };
+  delete publicSettings.alibabaApiKey;
+  delete publicSettings.geminiApiKey;
+  return {
+    ...publicSettings,
+    aiProviders: {
+      alibabaConfigured: Boolean(process.env.ALIBABA_API_KEY),
+      geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+    },
+  };
+}
 
 // 📥 دالة القراءة (GET) — محمية ضد الكاش والملفات التالفة
 export async function GET() {
@@ -27,27 +41,37 @@ export async function GET() {
     try {
       const data = await fs.readFile(settingsPath, 'utf8');
       const parsed = JSON.parse(data);
-      if (parsed && typeof parsed === 'object') {
-        settings = { ...DEFAULT_SETTINGS, ...parsed };
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const safeSettings = { ...parsed };
+        const hadLegacyKeys = Boolean(safeSettings.alibabaApiKey || safeSettings.geminiApiKey);
+        delete safeSettings.alibabaApiKey;
+        delete safeSettings.geminiApiKey;
+        settings = { ...DEFAULT_SETTINGS, ...safeSettings };
+        if (hadLegacyKeys) {
+          await fs.writeFile(settingsPath, JSON.stringify(settings, null, 2), { encoding: 'utf8', mode: 0o600 });
+          await fs.chmod(settingsPath, 0o600);
+        }
       }
-    } catch (readErr: any) {
+    } catch (readErr: unknown) {
       // إذا كان الملف غير موجود (ENOENT) أو تالفاً، ننشئ الملف بالإعدادات الافتراضية
-      if (readErr.code === 'ENOENT' || readErr instanceof SyntaxError) {
+      const code = readErr && typeof readErr === 'object' && 'code' in readErr ? readErr.code : undefined;
+      if (code === 'ENOENT' || readErr instanceof SyntaxError) {
         await fs.mkdir(dataDir, { recursive: true });
-        await fs.writeFile(settingsPath, JSON.stringify(DEFAULT_SETTINGS, null, 2), 'utf8');
+        await fs.writeFile(settingsPath, JSON.stringify(DEFAULT_SETTINGS, null, 2), { encoding: 'utf8', mode: 0o600 });
+        await fs.chmod(settingsPath, 0o600);
       } else {
         throw readErr;
       }
     }
 
-    return NextResponse.json(settings, {
+    return NextResponse.json(getPublicSettings(settings), {
       headers: {
         'Cache-Control': 'no-store, no-cache, must-revalidate'
       }
     });
 
-  } catch (error: any) {
-    console.error('❌ Error reading settings:', error.message);
+  } catch (error: unknown) {
+    console.error('❌ Error reading settings:', error instanceof Error ? error.message : error);
     return NextResponse.json({ error: 'Failed to read system settings' }, { status: 500 });
   }
 }
@@ -57,8 +81,14 @@ export async function POST(request: NextRequest) {
   try {
     const newSettings = await request.json();
 
-    if (!newSettings || typeof newSettings !== 'object') {
+    if (!newSettings || typeof newSettings !== 'object' || Array.isArray(newSettings)) {
       return NextResponse.json({ error: 'Invalid settings payload' }, { status: 400 });
+    }
+
+    const allowedKeys = Object.keys(DEFAULT_SETTINGS);
+    const unsupportedKeys = Object.keys(newSettings).filter((key) => !allowedKeys.includes(key));
+    if (unsupportedKeys.length > 0) {
+      return NextResponse.json({ error: `Unsupported settings: ${unsupportedKeys.join(', ')}` }, { status: 400 });
     }
 
     // التأكد من وجود مجلد data بشكل غير متزامن
@@ -69,28 +99,53 @@ export async function POST(request: NextRequest) {
     try {
       const data = await fs.readFile(settingsPath, 'utf8');
       const parsed = JSON.parse(data);
-      if (parsed && typeof parsed === 'object') {
-        currentSettings = { ...currentSettings, ...parsed };
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const safeSettings = { ...parsed };
+        delete safeSettings.alibabaApiKey;
+        delete safeSettings.geminiApiKey;
+        currentSettings = { ...currentSettings, ...safeSettings };
       }
-    } catch (e) {
+    } catch {
       // استخدام الإعدادات الافتراضية في حال عدم وجود ملف سابق
     }
 
     // الدمج النظيف مع الحفاظ على القيم السابقة
-    const updatedSettings = { 
+    const updatedSettings = {
       ...currentSettings, 
       ...newSettings,
       updatedAt: new Date().toISOString()
     };
 
-    // كتابة الملف بشكل نظيف وآمن في الويندوز
-    await fs.writeFile(settingsPath, JSON.stringify(updatedSettings, null, 2), 'utf8');
+    const validNumbers =
+      Number.isFinite(updatedSettings.exchangeRate) && updatedSettings.exchangeRate > 0 && updatedSettings.exchangeRate <= 1000 &&
+      Number.isFinite(updatedSettings.storeBMultiplier) && updatedSettings.storeBMultiplier > 0 && updatedSettings.storeBMultiplier <= 100 &&
+      Number.isFinite(updatedSettings.storeAMultiplier) && updatedSettings.storeAMultiplier > 0 && updatedSettings.storeAMultiplier <= 100 &&
+      Number.isInteger(updatedSettings.salesThreshold) && updatedSettings.salesThreshold >= 0 && updatedSettings.salesThreshold <= 1_000_000 &&
+      Number.isInteger(updatedSettings.guillotineAgeDays) && updatedSettings.guillotineAgeDays > 0 && updatedSettings.guillotineAgeDays <= 3650 &&
+      Number.isInteger(updatedSettings.autoHarvestHours) && updatedSettings.autoHarvestHours > 0 && updatedSettings.autoHarvestHours <= 720;
+    if (!validNumbers || typeof updatedSettings.currency !== 'string' || !/^[A-Z]{3}$/.test(updatedSettings.currency)) {
+      return NextResponse.json({ error: 'One or more settings values are invalid.' }, { status: 400 });
+    }
+    if (typeof updatedSettings.autoSyncSales !== 'boolean') {
+      return NextResponse.json({ error: 'Auto-sync setting must be enabled or disabled.' }, { status: 400 });
+    }
+
+    await fs.writeFile(settingsPath, JSON.stringify(updatedSettings, null, 2), { encoding: 'utf8', mode: 0o600 });
+    await fs.chmod(settingsPath, 0o600);
+    process.env.RMB_EXCHANGE_RATE = String(updatedSettings.exchangeRate);
+    process.env.EXCHANGE_RATE = String(updatedSettings.exchangeRate);
+    process.env.STORE_B_MULTIPLIER = String(updatedSettings.storeBMultiplier);
+    process.env.STORE_A_MULTIPLIER = String(updatedSettings.storeAMultiplier);
+    process.env.SALES_THRESHOLD = String(updatedSettings.salesThreshold);
+    process.env.GUILLOTINE_AGE_DAYS = String(updatedSettings.guillotineAgeDays);
+    process.env.AUTO_HARVEST_HOURS = String(updatedSettings.autoHarvestHours);
+    process.env.AUTO_SYNC_SALES = String(updatedSettings.autoSyncSales);
 
     console.log('⚙️ System settings updated successfully.');
-    return NextResponse.json({ success: true, settings: updatedSettings });
+    return NextResponse.json({ success: true, settings: getPublicSettings(updatedSettings) });
 
-  } catch (error: any) {
-    console.error('❌ Error saving settings:', error.message);
+  } catch (error: unknown) {
+    console.error('❌ Error saving settings:', error instanceof Error ? error.message : error);
     return NextResponse.json({ error: 'Failed to persist settings' }, { status: 500 });
   }
 }

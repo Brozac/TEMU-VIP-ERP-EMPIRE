@@ -1,9 +1,6 @@
 import './globals.css';
 import type { Metadata } from 'next';
-import { Inter } from 'next/font/google';
-import Sidebar from '@/components/Sidebar';
-
-const inter = Inter({ subsets: ['latin'] });
+import AppShell from '@/components/AppShell';
 
 // 👑 الهوية الرسمية لإمبراطورية الـ ERP
 export const metadata: Metadata = {
@@ -21,14 +18,8 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" dir="ltr">
-      <body className={`${inter.className} bg-gray-50 text-gray-900 antialiased flex min-h-screen`}>
-        {/* القائمة الجانبية الثابتة على أقصى اليسار */}
-        <Sidebar />
-        
-        {/* المحتوى الرئيسي: ml-64 هنا تتكفل بكل الصفحات بدون تكرار */}
-        <main className="flex-1 ml-64 min-h-screen flex flex-col">
-          {children}
-        </main>
+      <body className="font-sans bg-gray-50 text-gray-900 antialiased flex min-h-screen">
+        <AppShell>{children}</AppShell>
       </body>
     </html>
   );

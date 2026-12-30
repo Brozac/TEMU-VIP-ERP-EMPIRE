@@ -1,27 +1,41 @@
 import { NextResponse } from 'next/server';
 import pool from '@/lib/db';
 
+type JsonRecord = Record<string, unknown>;
+
+function asRecord(value: unknown): JsonRecord | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as JsonRecord
+    : null;
+}
+
+function firstArrayValue(value: unknown) {
+  return Array.isArray(value) ? value[0] : undefined;
+}
+
 // ─────────────────────────────────────────────
 // Helpers: extraction défensive (l'API RapidAPI ne renvoie pas toujours
 // le champ attendu comme string/number simple — parfois un objet imbriqué,
 // ou un range de prix "79.00-339.00")
 // ─────────────────────────────────────────────
-function extractString(value: any): string | null {
+function extractString(value: unknown): string | null {
   if (typeof value === 'string' && value.trim()) return value.trim();
   if (value && typeof value === 'object') {
+    const record = asRecord(value);
+    if (!record) return null;
     return (
-      extractString(value.value) ||
-      extractString(value.text) ||
-      extractString(value.en) ||
-      extractString(value.zh) ||
-      extractString(value.title) ||
+      extractString(record.value) ||
+      extractString(record.text) ||
+      extractString(record.en) ||
+      extractString(record.zh) ||
+      extractString(record.title) ||
       null
     );
   }
   return null;
 }
 
-function extractNumber(value: any): number | null {
+function extractNumber(value: unknown): number | null {
   if (typeof value === 'number' && !isNaN(value) && value > 0) return value;
   if (typeof value === 'string') {
     // certains prix arrivent en range "79.00-339.00" — on prend le premier (le plus bas)
@@ -35,8 +49,11 @@ function extractNumber(value: any): number | null {
 
 export async function POST(request: Request) {
   try {
-    const body = await request.json();
-    const { url } = body;
+    const body = asRecord(await request.json());
+    const url = body?.url;
+    if (typeof url !== 'string') {
+      return NextResponse.json({ error: 'A valid 1688 product URL is required.' }, { status: 400 });
+    }
 
     const match = url.match(/offer\/(\d+)\.html/) || url.match(/itemId=(\d+)/) || url.match(/offerId=(\d+)/);
     const productId = match ? match[1] : null;
@@ -67,12 +84,23 @@ export async function POST(request: Request) {
 
     if (!apiResponse.ok) throw new Error(`API Provider Error: ${apiResponse.status}`);
 
-    const data = await apiResponse.json();
+    const data = asRecord(await apiResponse.json()) || {};
 
     // 🔍 DEBUG: خليها باش تشوف الـ response كاملة فالـ logs إذا رجع مشكل آخر مستقبلا
     console.log('[Backend] RAW API RESPONSE:', JSON.stringify(data, null, 2));
 
-    const itemData = data.data || data.result || data.item || data;
+    const itemData = asRecord(data.data) || asRecord(data.result) || asRecord(data.item) || data;
+    const itemDetails = asRecord(itemData.item);
+    const mainPic = asRecord(itemData.mainPic);
+    const offerInfo = asRecord(mainPic?.offerInfoModel);
+    const price = asRecord(itemData.price);
+    const priceModel = asRecord(price?.priceModel);
+    const currentPrices = Array.isArray(priceModel?.currentPrices) ? priceModel.currentPrices : [];
+    const currentPrice = asRecord(currentPrices[0]);
+    const priceInfo = asRecord(itemData.priceInfo);
+    const priceRanges = Array.isArray(itemData.priceRanges) ? itemData.priceRanges : [];
+    const firstPriceRange = asRecord(priceRanges[0]);
+    const primarySkuList = Array.isArray(itemData.skuList) ? itemData.skuList : [];
 
     // ── عنوان (title) ──
     const rawTitle =
@@ -83,12 +111,12 @@ export async function POST(request: Request) {
 
     // ── سعر (price) — ترتيب الـ paths حسب الشكل الحقيقي المؤكد من الـ raw response ──
     let priceRMB =
-      extractNumber(itemData?.item?.price) ??                                  // ✅ "79.00" — الأصح والمؤكد
-      extractNumber(itemData?.price?.priceModel?.currentPrices?.[0]?.price) ?? // ✅ بديل موثوق
-      extractNumber(itemData?.mainPic?.offerInfoModel?.price) ??               // range "79.00-339.00"، احتياط
-      extractNumber(itemData?.priceInfo?.price) ??
-      extractNumber(itemData?.priceRanges?.[0]?.price) ??
-      extractNumber(itemData?.skuList?.[0]?.price) ??
+      extractNumber(itemDetails?.price) ??
+      extractNumber(currentPrice?.price) ??
+      extractNumber(offerInfo?.price) ??
+      extractNumber(priceInfo?.price) ??
+      extractNumber(firstPriceRange?.price) ??
+      extractNumber(asRecord(primarySkuList[0])?.price) ??
       null;
 
     if (priceRMB === null) {
@@ -99,31 +127,36 @@ export async function POST(request: Request) {
     }
 
 // معادلة التسعير الآمنة (للمنتج الأساسي)
-    const costInUSD = priceRMB / 7.2;
-    const sellingPriceUSD = Number((costInUSD * 3).toFixed(2));
+    const configuredExchangeRate = Number.parseFloat(process.env.RMB_EXCHANGE_RATE || '7.2');
+    const configuredMultiplier = Number.parseFloat(process.env.STORE_B_MULTIPLIER || '3.0');
+    const exchangeRate = Number.isFinite(configuredExchangeRate) && configuredExchangeRate > 0 ? configuredExchangeRate : 7.2;
+    const multiplier = Number.isFinite(configuredMultiplier) && configuredMultiplier > 0 ? configuredMultiplier : 3.0;
+    const costInUSD = priceRMB / exchangeRate;
+    const sellingPriceUSD = Number((costInUSD * multiplier).toFixed(2));
     const generatedSKU = `1688-${productId.substring(0, 8)}`;
 
     // ── 🖼️ استخراج صورة المنتج (Image) ──
     const imageUrl =
-      extractString(itemData?.pic_url) ||
-      extractString(itemData?.mainPic?.offerImgList?.[0]) ||
-      extractString(itemData?.images?.[0]) ||
+      extractString(itemData.pic_url) ||
+      extractString(firstArrayValue(mainPic?.offerImgList)) ||
+      extractString(firstArrayValue(itemData.images)) ||
       '';
 
 // ── 🗂️ استخراج كامل المتغيرات (Variants) من جميع المسارات المحتملة في 1688 ──
-    const rawSkus = 
-      itemData?.skuList || 
-      itemData?.item?.skuList || 
-      itemData?.skuInfos || 
-      itemData?.skuArray || 
-      itemData?.priceInfo?.skuList || 
-      [];
+    const rawSkus = [
+      itemData.skuList,
+      itemDetails?.skuList,
+      itemData.skuInfos,
+      itemData.skuArray,
+      priceInfo?.skuList,
+    ].find(Array.isArray) as unknown[] | undefined;
 
-    let variants: any[] = [];
-    if (Array.isArray(rawSkus) && rawSkus.length > 0) {
-      variants = rawSkus.map((sku: any) => {
+    let variants: Array<{ name: string | null; priceUSD: number; stock: number }> = [];
+    if (rawSkus?.length) {
+      variants = rawSkus.map((rawSku) => {
+        const sku = asRecord(rawSku) || {};
         const vPriceRMB = extractNumber(sku.price) || extractNumber(sku.salePrice) || priceRMB;
-        const vSellingPriceUSD = Number(((vPriceRMB / 7.2) * 3).toFixed(2));
+        const vSellingPriceUSD = Number(((vPriceRMB / exchangeRate) * multiplier).toFixed(2));
         
         return {
           name: extractString(sku.skuName) || extractString(sku.name) || extractString(sku.properties) || extractString(sku.skuId) || 'Variant',
@@ -162,8 +195,13 @@ export async function POST(request: Request) {
         });
 
         if (aiResponseRaw.ok) {
-          const aiData = await aiResponseRaw.json();
-          const aiText = aiData.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+          const aiData = asRecord(await aiResponseRaw.json());
+          const candidates = Array.isArray(aiData?.candidates) ? aiData.candidates : [];
+          const candidate = asRecord(candidates[0]);
+          const content = asRecord(candidate?.content);
+          const parts = Array.isArray(content?.parts) ? content.parts : [];
+          const aiTextValue = asRecord(parts[0])?.text;
+          const aiText = typeof aiTextValue === 'string' ? aiTextValue.trim() : null;
           if (aiText) {
             finalTitle = aiText.substring(0, 200).replace(/"/g, '');
             console.log(`[Backend] 🪄 Gemini Generated Title: ${finalTitle}`);

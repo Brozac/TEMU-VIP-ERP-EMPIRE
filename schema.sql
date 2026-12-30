@@ -1,9 +1,5 @@
--- تنظيف الجداول القديمة إن وجدت لتجنب التعارض
-DROP TABLE IF EXISTS purchase_orders CASCADE;
-DROP TABLE IF EXISTS products CASCADE;
-
 -- 1. جدول المنتجات الأساسي (Inventory & Products)
-CREATE TABLE products (
+CREATE TABLE IF NOT EXISTS products (
     sku VARCHAR(50) PRIMARY KEY,
     title VARCHAR(255) NOT NULL,
     category VARCHAR(100),
@@ -16,7 +12,7 @@ CREATE TABLE products (
 );
 
 -- 2. جدول أوامر الشراء وإدارة التوريد (Purchase Orders)
-CREATE TABLE purchase_orders (
+CREATE TABLE IF NOT EXISTS purchase_orders (
     po_number VARCHAR(50) PRIMARY KEY,
     sku VARCHAR(50) REFERENCES products(sku) ON DELETE CASCADE,
     supplier_name VARCHAR(255) DEFAULT '1688 Supplier',
@@ -37,9 +33,11 @@ INSERT INTO products (sku, title, category, selling_price, stock_quantity, image
 ('BEARD-TRIM-PRO', 'Men Professional Hair & Beard Trimmer', 'Men Personal Care', 15.99, 0, NULL, '[]'::jsonb),
 ('SKIN-SERUM-W', 'Women Vitamin C Skin Serum Anti-Aging', 'Women Beauty', 12.50, 0, NULL, '[]'::jsonb),
 ('BODY-WASH-M', 'Men Charcoal Deep Cleansing Body Wash', 'Men Personal Care', 9.99, 0, NULL, '[]'::jsonb),
-('HAIR-DRY-09', 'Professional Ionic Hair Dryer for Women', 'Women Beauty', 24.99, 0, NULL, '[]'::jsonb);
+('HAIR-DRY-09', 'Professional Ionic Hair Dryer for Women', 'Women Beauty', 24.99, 0, NULL, '[]'::jsonb)
+ON CONFLICT (sku) DO NOTHING;
 
 INSERT INTO purchase_orders (po_number, sku, supplier_name, quantity, unit_cost, total_cost, status, order_date) VALUES
 ('PO-1044', 'BEARD-TRIM-PRO', 'Guangzhou Electronics Ltd', 100, 4.50, 450.00, 'Ordered (1688)', '2026-08-27'),
 ('PO-1043', 'SKIN-SERUM-W', 'Shenzhen Beauty Co', 250, 1.28, 320.00, 'Inspection (China)', '2026-08-25'),
-('PO-1041', 'BODY-WASH-M', 'Zhejiang Cosmetics Factory', 200, 1.05, 210.00, 'Available', '2026-08-15');
+('PO-1041', 'BODY-WASH-M', 'Zhejiang Cosmetics Factory', 200, 1.05, 210.00, 'Available', '2026-08-15')
+ON CONFLICT (po_number) DO NOTHING;

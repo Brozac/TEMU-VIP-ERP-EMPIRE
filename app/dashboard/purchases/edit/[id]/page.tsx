@@ -30,19 +30,11 @@ export default function EditPOPage({ params }: { params: Promise<{ id: string }>
     const fetchPODetails = async () => {
       setLoading(true);
       try {
-        const res = await fetch(`/api/purchase-orders/${orderId}`);
+        const res = await fetch(`/api/purchases/${encodeURIComponent(orderId)}`);
         if (res.ok) {
           const data = await res.json();
           setPoData(data);
           setStatus(data.status || 'ORDERED');
-        } else {
-          // Fallback إذا كان الـ API اسمه purchases
-          const altRes = await fetch(`/api/purchases/${orderId}`);
-          if (altRes.ok) {
-            const data = await altRes.json();
-            setPoData(data);
-            setStatus(data.status || 'ORDERED');
-          }
         }
       } catch (err) {
         console.error("Failed to load PO details:", err);
@@ -60,20 +52,11 @@ export default function EditPOPage({ params }: { params: Promise<{ id: string }>
     setSaving(true);
 
     try {
-      // نرسل الطلب للـ API المحصن
-      let res = await fetch(`/api/purchase-orders/${orderId}`, {
+      const res = await fetch(`/api/purchases/${encodeURIComponent(orderId)}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status }),
       });
-
-      if (!res.ok) {
-        res = await fetch(`/api/purchases/${orderId}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status }),
-        });
-      }
 
       if (res.ok) {
         const result = await res.json();

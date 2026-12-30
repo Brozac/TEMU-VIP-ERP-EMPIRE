@@ -1,36 +1,39 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# TEMU ERP
 
-## Getting Started
+A single-admin operations dashboard for products, supplier purchase orders, Temu sales, and scheduled catalog/sales automation.
 
-First, run the development server:
+## Setup
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+1. Install Node.js 20 or newer and PostgreSQL.
+2. Copy `.env.example` to `.env`.
+3. Set `DATABASE_URL`, a long unique `ERP_ADMIN_PASSWORD`, and an `ERP_SESSION_SECRET` with at least 32 random characters. For example:
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+   ```sh
+   openssl rand -base64 48
+   ```
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+4. Add the integration credentials you use (`TEMU_*`, `ALIBABA_API_KEY`, `GEMINI_API_KEY`, and `RAPIDAPI_KEY`) to `.env`. Never enter or commit credentials in source files.
+5. Install dependencies and initialize the database:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+   ```sh
+   npm ci
+   psql "$DATABASE_URL" -f schema.sql
+   node migrations/run_migration.js
+   ```
 
-## Learn More
+   The SQL schema is safe to re-run and keeps existing records. Back up the database before applying migrations to an existing deployment.
+6. Start the app:
 
-To learn more about Next.js, take a look at the following resources:
+   ```sh
+   npm run dev
+   ```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+   Open `http://localhost:3000/login`. Use `npm run build && npm start` for a production server.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Security and operations
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- The dashboard and API require the admin password; sessions use an HTTP-only, same-site cookie.
+- Keep `.env` and the local `data/` directory private and backed up. Settings saved in the dashboard are applied to automations on the running Node.js server.
+- Scheduled automation runs inside the persistent Next.js Node.js process. Do not rely on a serverless deployment to keep cron jobs alive.
+- Use the Settings page to control exchange rate, store multipliers, sales synchronization, harvest lookback, and dead-stock thresholds.
+- Script-triggering endpoints accept only the defined store/action choices. Keep the application behind HTTPS when accessed outside localhost.

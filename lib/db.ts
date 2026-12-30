@@ -1,10 +1,5 @@
 import { Pool, PoolConfig } from 'pg';
 
-// 🛡️ التحقق المبكر من وجود رابط قاعدة البيانات
-if (!process.env.DATABASE_URL) {
-  console.error('❌ [FATAL] DATABASE_URL is not defined in your environment variables (.env)!');
-}
-
 const poolConfig: PoolConfig = {
   connectionString: process.env.DATABASE_URL,
   max: 10,                      // الحد الأقصى للاتصالات المتزامنة

@@ -5,21 +5,18 @@ import { useState, useEffect } from 'react';
 export default function SettingsPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [showGemini, setShowGemini] = useState(false);
-  const [showAlibaba, setShowAlibaba] = useState(false);
+  const [aiProviderStatus, setAiProviderStatus] = useState({ alibabaConfigured: false, geminiConfigured: false });
 
   // 🛡️ الحالة الموحدة المتطابقة 100% مع الباكيند وقوانين الإمبراطورية
   const [settings, setSettings] = useState({
     exchangeRate: 7.2,
     storeBMultiplier: 3.0,
     storeAMultiplier: 1.8,
-    geminiApiKey: '',
-    alibabaApiKey: '',
-    temuStoreId: '',
     salesThreshold: 3,
     guillotineAgeDays: 7,
     autoHarvestHours: 24,
     autoSyncSales: true,
+    currency: 'USD',
   });
 
   // 1️⃣ جلب الإعدادات الحقيقية من السيرفر فور فتح الصفحة (منع المسح بالخطأ)
@@ -30,9 +27,17 @@ export default function SettingsPage() {
         const res = await fetch('/api/settings');
         if (res.ok) {
           const data = await res.json();
-          setSettings(prev => ({
+          setAiProviderStatus(data.aiProviders || { alibabaConfigured: false, geminiConfigured: false });
+          setSettings((prev) => ({
             ...prev,
-            ...data
+            exchangeRate: data.exchangeRate ?? prev.exchangeRate,
+            storeBMultiplier: data.storeBMultiplier ?? prev.storeBMultiplier,
+            storeAMultiplier: data.storeAMultiplier ?? prev.storeAMultiplier,
+            salesThreshold: data.salesThreshold ?? prev.salesThreshold,
+            guillotineAgeDays: data.guillotineAgeDays ?? prev.guillotineAgeDays,
+            autoHarvestHours: data.autoHarvestHours ?? prev.autoHarvestHours,
+            autoSyncSales: data.autoSyncSales ?? prev.autoSyncSales,
+            currency: data.currency ?? prev.currency,
           }));
         }
       } catch (err) {
@@ -58,7 +63,7 @@ export default function SettingsPage() {
       });
 
       if (res.ok) {
-        alert('✅ System settings updated and applied across all scripts!');
+        alert('✅ System settings saved and applied to the running ERP automations.');
       } else {
         alert('❌ Failed to save settings to server.');
       }
@@ -157,59 +162,19 @@ export default function SettingsPage() {
                 <h2 className="text-lg font-bold text-gray-800 flex items-center gap-2">
                   <span>🧠</span> Dual-Engine AI Copywriters
                 </h2>
-                <p className="text-xs text-gray-400 mt-0.5">Primary translation engine with automatic Google Gemini fallback.</p>
+                <p className="text-xs text-gray-400 mt-0.5">Keys are read from server environment variables and are never shown in the dashboard.</p>
               </div>
-              
-              {/* Alibaba Qwen */}
-              <div>
-                <div className="flex justify-between items-center mb-1.5">
-                  <label className="text-xs font-bold text-gray-700 uppercase tracking-wider flex items-center gap-1.5">
-                    <span>🇨🇳</span> Alibaba Cloud API Key (Qwen-Plus)
-                  </label>
-                  <button 
-                    type="button" 
-                    onClick={() => setShowAlibaba(!showAlibaba)} 
-                    className="text-xs text-indigo-600 hover:text-indigo-800 font-semibold"
-                  >
-                    {showAlibaba ? 'Hide Key' : 'Show Key'}
-                  </button>
+              <p className="rounded-xl border border-indigo-100 bg-indigo-50 p-4 text-sm text-indigo-900">
+                Configure <code>ALIBABA_API_KEY</code> and <code>GEMINI_API_KEY</code> in the server&apos;s <code>.env</code>.
+                The AI integrations use these values directly; this page reports configuration without exposing credentials.
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-lg border border-gray-200 p-3 text-sm">
+                  Alibaba Qwen: <strong>{aiProviderStatus.alibabaConfigured ? 'Configured' : 'Not configured'}</strong>
                 </div>
-                <input 
-                  type={showAlibaba ? "text" : "password"}
-                  value={settings.alibabaApiKey}
-                  onChange={(e) => setSettings({...settings, alibabaApiKey: e.target.value})}
-                  placeholder="sk-..." 
-                  className="w-full px-4 py-2.5 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none font-mono text-sm"
-                />
-                <p className="text-xs text-emerald-600 font-semibold mt-1">
-                  ⭐ Primary Engine: Native Chinese-to-English translation tuned for 1688 specs.
-                </p>
-              </div>
-
-              {/* Google Gemini */}
-              <div>
-                <div className="flex justify-between items-center mb-1.5">
-                  <label className="text-xs font-bold text-gray-700 uppercase tracking-wider flex items-center gap-1.5">
-                    <span>🌐</span> Google Gemini API Key
-                  </label>
-                  <button 
-                    type="button" 
-                    onClick={() => setShowGemini(!showGemini)} 
-                    className="text-xs text-indigo-600 hover:text-indigo-800 font-semibold"
-                  >
-                    {showGemini ? 'Hide Key' : 'Show Key'}
-                  </button>
+                <div className="rounded-lg border border-gray-200 p-3 text-sm">
+                  Google Gemini: <strong>{aiProviderStatus.geminiConfigured ? 'Configured' : 'Not configured'}</strong>
                 </div>
-                <input 
-                  type={showGemini ? "text" : "password"}
-                  value={settings.geminiApiKey}
-                  onChange={(e) => setSettings({...settings, geminiApiKey: e.target.value})}
-                  placeholder="AIzaSy..." 
-                  className="w-full px-4 py-2.5 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none font-mono text-sm"
-                />
-                <p className="text-xs text-gray-400 mt-1">
-                  🛡️ Fallback Engine: Fires automatically if Alibaba Qwen hits rate limits.
-                </p>
               </div>
             </div>
 

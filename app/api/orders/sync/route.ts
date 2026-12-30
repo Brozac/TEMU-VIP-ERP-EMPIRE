@@ -17,11 +17,16 @@ const APP_SECRET = process.env.TEMU_APP_SECRET || '';
 const ACCESS_TOKEN = process.env.TEMU_ACCESS_TOKEN;
 const BASE_URL = process.env.TEMU_BASE_URL || 'https://openapi-b-global.temu.com/openapi/router';
 
-// مضاعفات التسعير القانونية للإمبراطورية
-const MULTIPLIER_STORE_B = parseFloat(process.env.STORE_B_MULTIPLIER || '3.0');
-const MULTIPLIER_STORE_A = parseFloat(process.env.STORE_A_MULTIPLIER || '1.8');
+type JsonRecord = Record<string, unknown>;
 
-function generateSign(params: any, secret: string) {
+function asRecord(value: unknown): JsonRecord | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as JsonRecord
+    : null;
+}
+
+// مضاعفات التسعير القانونية للإمبراطورية
+function generateSign(params: JsonRecord, secret: string) {
   const sortedKeys = Object.keys(params).sort();
   let signStr = '';
   for (const key of sortedKeys) {
@@ -35,16 +40,17 @@ function generateSign(params: any, secret: string) {
   return crypto.createHash('md5').update(signStr, 'utf8').digest('hex').toUpperCase();
 }
 
-function parseTemuDate(rawTime: any): Date {
+function parseTemuDate(rawTime: unknown): Date {
   if (!rawTime) return new Date();
   if (typeof rawTime === 'number') {
     return rawTime > 1e11 ? new Date(rawTime) : new Date(rawTime * 1000);
   }
+  if (typeof rawTime !== 'string') return new Date();
   const d = new Date(rawTime);
   return isNaN(d.getTime()) ? new Date() : d;
 }
 
-export async function POST(req: Request) {
+export async function POST() {
   if (!APP_KEY || !ACCESS_TOKEN || !APP_SECRET) {
     return NextResponse.json({ error: 'Temu credentials missing in .env' }, { status: 500 });
   }
@@ -52,7 +58,7 @@ export async function POST(req: Request) {
   try {
     // 1️⃣ جلب الطلبيات من تيمو أولاً دون حجز الداتابيز
     const ts = Math.floor(Date.now() / 1000);
-    const params: any = {
+    const params: JsonRecord = {
       type: 'bg.local.order.list.get',
       app_key: APP_KEY,
       access_token: ACCESS_TOKEN,
@@ -68,15 +74,20 @@ export async function POST(req: Request) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(params),
     });
-    
-    const result = await response.json();
+    if (!response.ok) throw new Error(`Temu API returned HTTP ${response.status}`);
 
-    if (result.error_response) {
-      throw new Error(`Temu API Error [${result.error_response.error_code}]: ${result.error_response.error_msg}`);
+    const result = asRecord(await response.json()) || {};
+
+    const errorResponse = asRecord(result.error_response);
+    if (errorResponse) {
+      throw new Error(`Temu API Error [${String(errorResponse.error_code || 'unknown')}]: ${String(errorResponse.error_msg || 'Request failed')}`);
     }
 
     const responseKey = Object.keys(result).find(k => k.includes('order') && k.includes('response')) || 'order_list_get_response';
-    const orders = result[responseKey]?.order_list || result?.order_list || [];
+    const orderResponse = asRecord(result[responseKey]);
+    const orders = Array.isArray(orderResponse?.order_list)
+      ? orderResponse.order_list
+      : (Array.isArray(result.order_list) ? result.order_list : []);
     
     if (orders.length === 0) {
       return NextResponse.json({ success: true, count: 0, message: 'No orders found in last 24h' });
@@ -89,14 +100,25 @@ export async function POST(req: Request) {
     try {
       await client.query('BEGIN');
 
-      for (const order of orders) {
+      for (const rawOrder of orders) {
+        const order = asRecord(rawOrder);
+        if (!order) continue;
+
         // 🛡️ استخراج SKU البائع الخارجي الحقيقي (تجنب الـ Internal ID)
-        const rawSku = order.sku_sn || order.out_sku_sn || order.external_sku || order.sku_id || 'UNKNOWN';
-        const orderId = String(order.order_sn || order.order_id);
-        const quantity = parseInt(order.goods_count || order.quantity || '1', 10);
-        const gross = parseFloat(order.order_amount || order.goods_price || '0');
-        const orderStatus = order.status_str || order.order_status || 'PROCESSING';
+        const skuValue = order.sku_sn || order.out_sku_sn || order.external_sku || order.sku_id;
+        const rawSku = typeof skuValue === 'string' || typeof skuValue === 'number' ? String(skuValue) : '';
+        const orderValue = order.order_sn || order.order_id;
+        const orderId = typeof orderValue === 'string' || typeof orderValue === 'number' ? String(orderValue) : '';
+        const quantity = Number.parseInt(String(order.goods_count || order.quantity || '1'), 10);
+        const gross = Number.parseFloat(String(order.order_amount || order.goods_price || '0'));
+        const statusValue = order.status_str || order.order_status;
+        const orderStatus = typeof statusValue === 'string' ? statusValue : 'PROCESSING';
         const orderDate = parseTemuDate(order.created_time || order.create_time);
+        if (!rawSku || !orderId || !Number.isInteger(quantity) || quantity <= 0 ||
+            !Number.isFinite(gross) || gross < 0) {
+          console.warn('Skipping Temu order with invalid order ID, SKU, quantity, or amount.');
+          continue;
+        }
 
         // 🌟 الفرز الديناميكي: معرفة المتجر وسعر التكلفة من الـ Database
         const productRes = await client.query(
@@ -113,7 +135,12 @@ export async function POST(req: Request) {
         }
 
         // 🛡️ حساب التكلفة والربح الصافي الحقيقي على حساب قوانين البزنس
-        const multiplier = detectedStore === 'B' ? MULTIPLIER_STORE_B : MULTIPLIER_STORE_A;
+        const configuredMultiplier = detectedStore === 'B'
+          ? Number.parseFloat(process.env.STORE_B_MULTIPLIER || '3.0')
+          : Number.parseFloat(process.env.STORE_A_MULTIPLIER || '1.8');
+        const multiplier = Number.isFinite(configuredMultiplier) && configuredMultiplier > 0
+          ? configuredMultiplier
+          : (detectedStore === 'B' ? 3.0 : 1.8);
         const unitCost = sellingPrice / multiplier;
         const cogs = unitCost * quantity;
         
@@ -159,15 +186,16 @@ export async function POST(req: Request) {
       await client.query('COMMIT');
       return NextResponse.json({ success: true, count: syncedCount });
 
-    } catch (dbErr: any) {
+    } catch (dbErr: unknown) {
       await client.query('ROLLBACK');
       throw dbErr;
     } finally {
       client.release();
     }
 
-  } catch (error: any) {
-    console.error('❌ Sync Sales Error:', error.message);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Unexpected order synchronization failure.';
+    console.error('❌ Sync Sales Error:', message);
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

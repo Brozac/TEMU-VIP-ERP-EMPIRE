@@ -2,27 +2,38 @@
 -- أتمتة المخزون (Inventory Automation Trigger)
 -- ==========================================
 
--- 1. إنشاء الدالة (Function) التي تقوم بتحديث المخزون
-CREATE OR REPLACE FUNCTION update_stock_on_po_available()
+ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS stock_received BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW();
+
+UPDATE purchase_orders
+SET stock_received = true
+WHERE UPPER(status) IN ('RECEIVED', 'AVAILABLE')
+  AND stock_received = false;
+
+-- لا نضيف كمية أمر الشراء أكثر من مرة مهما تغيّرت حالته لاحقاً
+CREATE OR REPLACE FUNCTION receive_po_stock_once()
 RETURNS TRIGGER AS $$
 BEGIN
-    -- نتحقق إذا كانت الحالة الجديدة هي 'Available' والحالة القديمة لم تكن كذلك
-    IF NEW.status = 'Available' AND OLD.status IS DISTINCT FROM 'Available' THEN
-        -- نزيد كمية الشحنة في مخزون المنتج المطابق للـ SKU
+    IF UPPER(NEW.status) IN ('RECEIVED', 'AVAILABLE') AND NEW.stock_received = false THEN
         UPDATE products
-        SET stock_quantity = stock_quantity + NEW.quantity,
+        SET stock_quantity = COALESCE(stock_quantity, 0) + NEW.quantity,
+            temu_sync_required = true,
             updated_at = CURRENT_TIMESTAMP
         WHERE sku = NEW.sku;
+
+        UPDATE purchase_orders
+        SET stock_received = true
+        WHERE po_number = NEW.po_number AND stock_received = false;
     END IF;
     
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
 
--- 2. إنشاء الزناد (Trigger) الذي يراقب التحديثات على جدول المشتريات
 DROP TRIGGER IF EXISTS po_status_update_trigger ON purchase_orders;
+DROP TRIGGER IF EXISTS po_stock_receive_once ON purchase_orders;
 
-CREATE TRIGGER po_status_update_trigger
-AFTER UPDATE OF status ON purchase_orders
+CREATE TRIGGER po_stock_receive_once
+AFTER INSERT OR UPDATE OF status ON purchase_orders
 FOR EACH ROW
-EXECUTE FUNCTION update_stock_on_po_available();
+EXECUTE FUNCTION receive_po_stock_once();

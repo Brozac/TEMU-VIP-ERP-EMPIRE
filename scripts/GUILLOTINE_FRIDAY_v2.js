@@ -29,8 +29,8 @@ const isExecuteMode = rawArgs.includes('--execute');
 const BASE_URL = process.env.TEMU_BASE_URL || 'https://temu.com';
 const RATE_LIMIT_MS = 400;
 const MAX_RETRIES = 3;
-const SALES_THRESHOLD = 3;
-const AGE_DAYS = 7;
+const SALES_THRESHOLD = Number.parseInt(process.env.SALES_THRESHOLD || '3', 10);
+const AGE_DAYS = Number.parseInt(process.env.GUILLOTINE_AGE_DAYS || '7', 10);
 
 if (targetStore !== 'A' && targetStore !== 'B') {
     logger.error("❌ Invalid store type! Use 'A' or 'B'.");
@@ -194,7 +194,12 @@ async function runGuillotine() {
         const failedApiSkus = new Set();
 
         // 🛡️ المرحلة الأولى: حذف المنتجات من Temu API خارج أي Transaction
-        if (withTemuId.length > 0 && creds.appKey && creds.accessToken) {
+        if (withTemuId.length > 0 && (!creds.appKey || !creds.appSecret || !creds.accessToken)) {
+            logger.error(`Temu credentials are incomplete for Store [${targetStore}]; retaining all ${withTemuId.length} linked products locally.`);
+            for (const p of withTemuId) failedApiSkus.add(p.sku);
+        }
+
+        if (withTemuId.length > 0 && creds.appKey && creds.appSecret && creds.accessToken) {
             logger.info('🔥 Phase 1: Calling Temu API Delist & Deletion...');
 
             for (let i = 0; i < withTemuId.length; i++) {
@@ -208,11 +213,13 @@ async function runGuillotine() {
                     try {
                         await sleep(RATE_LIMIT_MS);
                         await deleteFromTemu(p.temu_goods_id, creds);
+                        logger.info(`✅ Temu listing permanently deleted`);
                     } catch (delErr) {
                         logger.warn(`Delisted, permanent delete skipped: ${delErr.message.substring(0, 50)}`);
+                        failedApiSkus.add(p.sku);
                     }
 
-                    apiDeleted++;
+                    if (!failedApiSkus.has(p.sku)) apiDeleted++;
                 } catch (apiErr) {
                     logger.error(`❌ Temu API Deletion Failed for ${p.sku}: ${apiErr.message}`);
                     apiFailed++;

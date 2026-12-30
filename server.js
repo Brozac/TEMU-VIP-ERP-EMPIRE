@@ -1,13 +1,10 @@
 require('dotenv').config();
 const express = require('express');
-const cors = require('cors');
 const { Pool } = require('pg');
 
 const app = express();
-const port = 3000;
+const port = Number(process.env.LEGACY_API_PORT) || 3001;
 
-// تفعيل CORS للسماح للوحة التحكم بالاتصال
-app.use(cors());
 app.use(express.json());
 
 // 🔌 توحيد الاتصال بقاعدة البيانات باستخدام DATABASE_URL
@@ -69,7 +66,7 @@ app.get('/api/dashboard/top-products', async (req, res) => {
     }
 });
 
-const server = app.listen(port, () => {
+const server = app.listen(port, '127.0.0.1', () => {
     console.log(`🚀 ERP API Server running at http://localhost:${port}`);
     console.log(`📊 Test Summary : http://localhost:${port}/api/dashboard/summary?store=B`);
     console.log(`🏆 Test Top 5  : http://localhost:${port}/api/dashboard/top-products?store=B`);

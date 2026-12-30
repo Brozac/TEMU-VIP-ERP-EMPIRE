@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server';
-import { spawn, exec } from 'child_process';
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'child_process';
 import path from 'path';
 
 export const runtime = 'nodejs';
@@ -8,6 +8,9 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: NextRequest) {
   const action = req.nextUrl.searchParams.get('action') || 'reprocess';
   const store = (req.nextUrl.searchParams.get('store') || 'B').toUpperCase();
+  if (!['A', 'B'].includes(store)) {
+    return new Response('Store must be A or B.\n', { status: 400 });
+  }
   const scriptsDir = path.join(process.cwd(), 'scripts'); 
   const encoder = new TextEncoder();
 
@@ -24,15 +27,16 @@ export async function GET(req: NextRequest) {
   } else if (action === 'csv-sync') {
     scriptName = 'convert.js';
     scriptArgs = [store];
+  } else {
+    return new Response('Unknown utility action.\n', { status: 400 });
   }
 
-  let childProcess: any = null;
+  let childProcess: ChildProcessWithoutNullStreams | null = null;
 
   const stream = new ReadableStream({
     start(controller) {
-      childProcess = spawn('node', [scriptName, ...scriptArgs], { 
+      childProcess = spawn(process.execPath, [path.join(scriptsDir, scriptName), ...scriptArgs], {
         cwd: scriptsDir,
-        shell: true,
         env: { ...process.env, STORE_TYPE: store } 
       });
 
@@ -53,7 +57,7 @@ export async function GET(req: NextRequest) {
         // في حالة الـ csv-sync، نشغل بعده مباشرة sync_sales.js لإكمال المزامنة
         if (action === 'csv-sync' && code === 0) {
           controller.enqueue(encoder.encode(`\n🔄 [STAGE 2] Running sync_sales.js for Store ${store}...\n`));
-          const syncChild = spawn('node', ['sync_sales.js', store], { cwd: scriptsDir, shell: true, env: process.env });
+          const syncChild = spawn(process.execPath, [path.join(scriptsDir, 'sync_sales.js'), store], { cwd: scriptsDir, env: process.env });
           syncChild.stdout.on('data', d => controller.enqueue(encoder.encode(d.toString())));
           syncChild.stderr.on('data', d => controller.enqueue(encoder.encode(`[ERROR] ${d.toString()}`)));
           syncChild.on('close', c => {
@@ -70,7 +74,7 @@ export async function GET(req: NextRequest) {
       // 🛡️ قتل العملية في الويندوز فوراً إذا أوقف المستخدم البث
       if (childProcess && childProcess.pid) {
         console.log(`⚠️ Terminating Utility Process PID ${childProcess.pid} on Windows...`);
-        exec(`taskkill /pid ${childProcess.pid} /T /F`, (err) => {
+        execFile('taskkill', ['/pid', String(childProcess.pid), '/T', '/F'], (err) => {
           if (err) console.error('Taskkill error:', err.message);
         });
       }

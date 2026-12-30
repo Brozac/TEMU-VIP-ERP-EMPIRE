@@ -43,7 +43,7 @@ export default function AddProductPage() {
 
     try {
       // إرسال البيانات المجهزة للباكيند
-      const res = await fetch(`/api/products`, {
+      const res = await fetch('/api/products', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

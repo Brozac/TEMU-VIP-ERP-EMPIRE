@@ -1,10 +1,17 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 
 export default function Sidebar() {
   const pathname = usePathname();
+  const router = useRouter();
+
+  async function signOut() {
+    await fetch('/api/auth/logout', { method: 'POST' });
+    router.replace('/login');
+    router.refresh();
+  }
 
   // 🧭 خريطة الروابط الرئيسية للإمبراطورية
   const navItems = [
@@ -100,6 +107,13 @@ export default function Sidebar() {
             <span className="text-xs font-bold text-gray-200 truncate">Commander (CEO)</span>
             <span className="text-[10px] font-mono text-gray-400 truncate">Localhost Workstation</span>
           </div>
+          <button
+            type="button"
+            onClick={signOut}
+            className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold text-gray-400 transition hover:bg-gray-800 hover:text-white"
+          >
+            Sign out
+          </button>
         </div>
       </div>
     </aside>

@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server';
-import { spawn, exec } from 'child_process';
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'child_process';
 import path from 'path';
 
 // 🛡️ إجبار Next.js على استخدام Node.js Runtime
@@ -9,11 +9,14 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: NextRequest) {
   const store = (req.nextUrl.searchParams.get('store') || 'B').toUpperCase();
   const mode = (req.nextUrl.searchParams.get('mode') || 'HYBRID').toUpperCase();
+  if (!['A', 'B'].includes(store) || !['HYBRID', 'API'].includes(mode)) {
+    return new Response('Store must be A or B and mode must be HYBRID or API.\n', { status: 400 });
+  }
   
   const scriptsDir = path.join(process.cwd(), 'scripts'); 
   const encoder = new TextEncoder();
 
-  let childProcess: any = null;
+  let childProcess: ChildProcessWithoutNullStreams | null = null;
 
   // 🛡️ تجهيز الـ Arguments بدون أي فراغات فارغة تخرب الـ CLI
   const args = ['night_harvest_v2.js', `--store=${store}`];
@@ -23,10 +26,9 @@ export async function GET(req: NextRequest) {
 
   const stream = new ReadableStream({
     start(controller) {
-      // إطلاق السكربت مع shell: true لبيئة الويندوز
-      childProcess = spawn('node', args, { 
+      // Start the script directly; shell parsing is not needed for this argument list.
+      childProcess = spawn(process.execPath, [path.join(scriptsDir, args[0]), ...args.slice(1)], {
         cwd: scriptsDir, 
-        shell: true,
         env: { 
           ...process.env, 
           STORE_TYPE: store 
@@ -56,7 +58,7 @@ export async function GET(req: NextRequest) {
       // 🛡️ تصفية شجرة العمليات بالكامل في الويندوز فوراً إذا توقف المستخدم
       if (childProcess && childProcess.pid) {
         console.log(`⚠️ Stream aborted. Killing Harvest PID ${childProcess.pid} on Windows...`);
-        exec(`taskkill /pid ${childProcess.pid} /T /F`, (err) => {
+        execFile('taskkill', ['/pid', String(childProcess.pid), '/T', '/F'], (err) => {
           if (err) console.error('Taskkill error:', err.message);
         });
       }

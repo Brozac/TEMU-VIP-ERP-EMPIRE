@@ -34,8 +34,8 @@ export async function GET(
         : (product.product_details || {})
     });
 
-  } catch (error: any) {
-    console.error(`❌ [API Product GET Error]:`, error.message);
+  } catch (error: unknown) {
+    console.error(`❌ [API Product GET Error]:`, error instanceof Error ? error.message : error);
     return NextResponse.json({ error: 'Failed to fetch product' }, { status: 500 });
   }
 }
@@ -60,17 +60,26 @@ export async function PUT(
       product_details // 🛡️ الآن نستقبل تفاصيل الوصف المعدلة
     } = body;
 
-    const variantsJSON = JSON.stringify(Array.isArray(variants) ? variants : []);
+    if (!Array.isArray(variants) || !product_details || typeof product_details !== 'object' || Array.isArray(product_details)) {
+      return NextResponse.json({ error: 'Variants and product details must have valid object shapes.' }, { status: 400 });
+    }
+
+    const variantsJSON = JSON.stringify(variants);
     const productDetailsJSON = JSON.stringify(product_details && typeof product_details === 'object' ? product_details : {});
     
-    const cleanPrice = parseFloat(selling_price || '0');
-    const cleanStock = parseInt(stock_quantity || '0', 10);
-    const cleanStore = (store_type || 'B').toUpperCase();
+    const cleanPrice = Number(selling_price);
+    const cleanStock = Number(stock_quantity);
+    const cleanStore = typeof store_type === 'string' ? store_type.toUpperCase() : '';
+    if (!Number.isFinite(cleanPrice) || cleanPrice <= 0 ||
+        !Number.isInteger(cleanStock) || cleanStock < 0 ||
+        !['A', 'B'].includes(cleanStore)) {
+      return NextResponse.json({ error: 'Price, stock, or store value is invalid.' }, { status: 400 });
+    }
     
     // قص العنوان تحت 78 حرفاً لضمان عدم رفضه من تيمو
-    let cleanTitle = String(title || '').trim();
-    if (cleanTitle.length > 78) {
-      cleanTitle = cleanTitle.substring(0, 78).trim();
+    const cleanTitle = String(title || '').trim();
+    if (!cleanTitle || cleanTitle.length > 78) {
+      return NextResponse.json({ error: 'Title must contain 1–78 characters.' }, { status: 400 });
     }
 
     // 🚀 تحديث المنتج مع الوصف وعلم مزامنة تيمو (temu_sync_required = true)
@@ -99,8 +108,8 @@ export async function PUT(
       message: 'Product & description updated successfully and queued for Temu sync' 
     });
 
-  } catch (error: any) {
-    console.error('❌ [API Product PUT Error]:', error.message);
+  } catch (error: unknown) {
+    console.error('❌ [API Product PUT Error]:', error instanceof Error ? error.message : error);
     return NextResponse.json({ error: 'Failed to update product' }, { status: 500 });
   }
 }
@@ -127,8 +136,8 @@ export async function DELETE(
       message: `Product [${sku}] removed from database.` 
     });
 
-  } catch (error: any) {
-    console.error(`❌ [API Product DELETE Error]:`, error.message);
+  } catch (error: unknown) {
+    console.error(`❌ [API Product DELETE Error]:`, error instanceof Error ? error.message : error);
     return NextResponse.json({ error: 'Failed to delete product' }, { status: 500 });
   }
 }

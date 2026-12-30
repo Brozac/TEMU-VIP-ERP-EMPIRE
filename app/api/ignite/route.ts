@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server';
-import { spawn, exec } from 'child_process';
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'child_process';
 import path from 'path';
 
 export const runtime = 'nodejs';
@@ -7,17 +7,19 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   const store = (req.nextUrl.searchParams.get('store') || 'B').toUpperCase();
+  if (store !== 'A' && store !== 'B') {
+    return new Response('Store must be A or B.\n', { status: 400 });
+  }
   const scriptsDir = path.join(process.cwd(), 'scripts'); 
   const encoder = new TextEncoder();
 
-  let childProcess: any = null;
+  let childProcess: ChildProcessWithoutNullStreams | null = null;
 
   const stream = new ReadableStream({
     start(controller) {
-      // إطلاق السكربت في بيئة الويندوز مع shell: true
-      childProcess = spawn('node', ['masterRun_v2.js', `--store=${store}`], { 
+      // Start the script directly; shell parsing is not needed for this argument list.
+      childProcess = spawn(process.execPath, [path.join(scriptsDir, 'masterRun_v2.js'), `--store=${store}`], {
         cwd: scriptsDir, 
-        shell: true,
         env: { ...process.env, STORE_TYPE: store } 
       });
 
@@ -43,7 +45,7 @@ export async function GET(req: NextRequest) {
       // 🛡️ قتل شجرة العمليات بالكامل في الويندوز فوراً لتفادي تعليق الميكرو
       if (childProcess && childProcess.pid) {
         console.log(`⚠️ User stopped stream. Terminating PID ${childProcess.pid} on Windows...`);
-        exec(`taskkill /pid ${childProcess.pid} /T /F`, (err) => {
+        execFile('taskkill', ['/pid', String(childProcess.pid), '/T', '/F'], (err) => {
           if (err) console.error('Taskkill error:', err.message);
         });
       }
