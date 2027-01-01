@@ -91,7 +91,8 @@ async function runScout() {
         const currentUrl = page.url();
         const pageTitle = await page.title();
         if (
-            currentUrl.includes('://1688.com') ||
+            currentUrl.includes('login.1688.com') ||
+            currentUrl.includes('login.taobao.com') ||
             currentUrl.includes('punish') ||
             pageTitle.includes('验证码') ||
             pageTitle.includes('登录')
@@ -113,7 +114,7 @@ async function runScout() {
         while (productLinks.size < TARGET_COUNT && scrollAttempts < 30) {
             try {
                 const links = await page.evaluate(() => {
-                    const anchors = Array.from(document.querySelectorAll('a[href*="://1688.com"]'));
+                    const anchors = Array.from(document.querySelectorAll('a[href*="detail.1688.com/offer/"]'));
                     return anchors
                         .map(a => a.href ? a.href.split('?')[0] : null)
                         .filter(href => href && href.includes('.html'));

@@ -188,7 +188,9 @@ async function publishBatch(storeType = 'B', limit = null) {
     FROM products p
     WHERE p.store_type = $1 
       AND p.is_active = true 
-      AND (p.temu_published_at IS NULL OR p.temu_sync_required = true)
+      -- goods.add للمنتجات الجديدة فقط: إعادة إرساله لمنتج منشور تنشئ قائمة مكررة
+      AND p.temu_goods_id IS NULL
+      AND p.temu_published_at IS NULL
     ORDER BY p.sku DESC
   `;
   const params = [targetStore];

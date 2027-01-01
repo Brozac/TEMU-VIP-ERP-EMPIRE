@@ -130,14 +130,14 @@ if not exist "data\temu_raw_export_%STORE%.csv" (
 )
 
 echo 1. Converting Raw Temu CSV to System Format...
-node scripts/convert_v2.js %STORE%
+node scripts/convert.js %STORE%
 if %ERRORLEVEL% NEQ 0 (
     echo ❌ [FATAL] convert_v2.js failed for Store %STORE%.
     exit /b 1
 )
 
 echo 2. Pumping Sales into PostgreSQL...
-node scripts/sync_temu_sales_v2.js %STORE%
+node scripts/sync_sales.js %STORE%
 if %ERRORLEVEL% NEQ 0 (
     echo ❌ [FATAL] sync_temu_sales_v2.js failed for Store %STORE%.
     exit /b 1
@@ -164,16 +164,16 @@ if %API_STATUS% EQU 0 (
 
     :: Step 2: CSV fills any API gaps
     if exist "data\temu_raw_export_%STORE%.csv" (
-        node scripts/convert_v2.js %STORE%
-        node scripts/sync_temu_sales_v2.js %STORE% --fill-gaps-only
+        node scripts/convert.js %STORE%
+        node scripts/sync_sales.js %STORE% --fill-gaps-only
     ) else (
         echo ⚠️  No CSV backup found. API data is all we have.
     )
 ) else (
     echo ⚠️  API harvest FAILED for Store %STORE%. Falling back to CSV...
     if exist "data\temu_raw_export_%STORE%.csv" (
-        node scripts/convert_v2.js %STORE%
-        node scripts/sync_temu_sales_v2.js %STORE%
+        node scripts/convert.js %STORE%
+        node scripts/sync_sales.js %STORE%
     ) else (
         echo ❌ [FATAL] No API and no CSV. Store %STORE% harvest FAILED.
         exit /b 1

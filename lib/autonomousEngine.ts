@@ -2,7 +2,6 @@ import cron from 'node-cron';
 import { execFile, spawn, type ChildProcess } from 'child_process';
 import path from 'path';
 import fs from 'fs';
-import { createSessionToken, SESSION_COOKIE } from './auth';
 
 interface EngineState {
   isInitialized: boolean;
@@ -84,7 +83,7 @@ function killProcessTree(child?: ChildProcess, signal: NodeJS.Signals = 'SIGTERM
   }
 }
 
-function runScriptAutonomous(
+function executeScript(
   taskName: string,
   scriptRelativePath: string,
   args: string[] = [],
@@ -96,11 +95,6 @@ function runScriptAutonomous(
       appendLog(`⏸️ [PAUSED] ${taskName} skipped (Engine paused by CEO).`);
       return resolve();
     }
-    if (state.isBusy) {
-      appendLog(`⏳ [SKIPPED] ${taskName} skipped because [${state.currentTask}] is active.`);
-      return resolve();
-    }
-
     state.isBusy = true;
     state.currentTask = taskName;
     appendLog(`🚀 [START] Executing: ${taskName}`);
@@ -157,36 +151,20 @@ function runScriptAutonomous(
   });
 }
 
-async function syncOrdersEndpoint(store: 'A' | 'B') {
-  if (state.isPaused || state.isBusy) return;
-  if (process.env.AUTO_SYNC_SALES === 'false') {
-    appendLog('⏸️ [SKIPPED] Scheduled sales synchronization is disabled in System Settings.');
-    return;
+// طابور واحد: المهمة التي تجد المحرك مشغولاً تنتظر دورها بدل أن تُلغى
+let queue: Promise<unknown> = Promise.resolve();
+const queued = new Set<string>();
+
+function runScriptAutonomous(...args: Parameters<typeof executeScript>): Promise<void> {
+  const [taskName] = args;
+  if (queued.has(taskName)) {
+    appendLog(`⏭️ [SKIPPED] ${taskName} is already queued.`);
+    return Promise.resolve();
   }
-  state.isBusy = true;
-  state.currentTask = 'ORDERS_SYNC';
-  try {
-    appendLog(`🔄 [START] Syncing Temu Orders for Store ${store}...`);
-    const internalUrl = process.env.ERP_INTERNAL_URL || `http://127.0.0.1:${process.env.PORT || '3000'}`;
-    const res = await fetch(`${internalUrl}/api/orders/sync`, {
-      method: 'POST',
-      headers: {
-        Cookie: `${SESSION_COOKIE}=${createSessionToken()}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ store }),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    appendLog(`✅ [DONE] Orders Sync for Store ${store}: ${res.status}`);
-    state.lastRun[`ORDERS_SYNC_${store}`] = new Date().toISOString();
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : String(error);
-    appendLog(`❌ [ERR] Orders Sync failed: ${message}`);
-    await sendAutomationAlert(`Order synchronization failed for Store ${store}. Check autonomous.log.`);
-  } finally {
-    state.isBusy = false;
-    state.currentTask = null;
-  }
+  queued.add(taskName);
+  const run = queue.then(() => executeScript(...args)).finally(() => queued.delete(taskName));
+  queue = run.catch(() => {});
+  return run;
 }
 
 export function startAutonomousEngine() {
@@ -221,7 +199,6 @@ export function startAutonomousEngine() {
           10 * 60 * 1000,
           runJitWhilePaused
         );
-        if (autoSyncSalesEnabled && !state.isPaused) await syncOrdersEndpoint(store);
       }
     } catch (error) {
       appendLog(`❌ [SCHEDULE FAILED] Sales harvest: ${(error as Error).message}`);

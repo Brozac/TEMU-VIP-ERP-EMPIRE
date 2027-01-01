@@ -194,10 +194,8 @@ export async function POST(request: Request) {
           )
           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
           ON CONFLICT (order_id, sku) DO UPDATE 
+          -- الأرقام المالية الدقيقة يكتبها night_harvest؛ لا نستبدلها بتقدير 12%
           SET order_status = EXCLUDED.order_status,
-              gross_revenue = EXCLUDED.gross_revenue,
-              net_profit = EXCLUDED.net_profit,
-              cogs = EXCLUDED.cogs,
               updated_at = CURRENT_TIMESTAMP
         `, [
           orderId, 

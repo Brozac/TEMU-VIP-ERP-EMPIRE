@@ -204,6 +204,22 @@ async function fetch1688WithRetry(productId) {
   return null;
 }
 
+// SKU من معرّف العرض كاملاً. المنتجات المستوردة سابقاً تحتفظ برمزها القديم لتفادي التكرار.
+function resolveSku(productId) {
+  try {
+    for (const line of fs.readFileSync(DETAILS_LOG, 'utf8').split('\n')) {
+      if (!line.includes(productId)) continue;
+      const entry = JSON.parse(line);
+      const id = String(entry.url).match(/(?:offer\/|itemId=|offerId=)(\d+)/)?.[1];
+      if (id === productId && entry.sku) return entry.sku;
+    }
+  } catch (e) {
+    if (e.code !== 'ENOENT') logger.warn('Could not read product log', { error: e.message });
+  }
+  return `1688-${productId}`;
+}
+
+// ترجع false فقط عند فشل مؤقت يستحق إعادة المحاولة
 async function processUrl(url) {
   const match = url.match(/offer\/(\d+)\.html/) || url.match(/itemId=(\d+)/) || url.match(/offerId=(\d+)/);
   const productId = match ? match[1] : null;
@@ -216,7 +232,7 @@ async function processUrl(url) {
   
   try {
     const data = await fetch1688WithRetry(productId);
-    if (!data) return;
+    if (!data) return false;
 
     const itemData = data.data || data.result || data.item || data;
     const rawTitle = extractString(itemData.title) || extractString(itemData.subject) || 'Imported Product';
@@ -229,8 +245,8 @@ async function processUrl(url) {
     const costInUSD = priceRMB / CONFIG.exchangeRate;
     const sellingPriceUSD = Number((costInUSD * CONFIG.multiplier).toFixed(2));
     
-    const generatedSKU = `1688-${productId.substring(0, 8)}`;
-    const spuId = `SPU-1688-${productId.substring(0, 8)}`;
+    const generatedSKU = resolveSku(productId);
+    const spuId = `SPU-${generatedSKU}`;
     const imageUrl = extractString(itemData?.pic_url) || 
                      extractString(itemData?.mainPic?.offerImgList?.[0]) || 
                      extractString(itemData?.images?.[0]) || '';
@@ -248,7 +264,7 @@ async function processUrl(url) {
     }
 
     let finalTitle = String(rawTitle).substring(0, 78);
-    let productDetails = { description: null, specs: [], raw_details_text: rawDetailsText };
+    let productDetails = { description: null, specs: [], raw_details_text: rawDetailsText, source_url: url };
 
     // ==========================================
     // طلب صياغة العنوان والوصف من الـ AI
@@ -289,6 +305,12 @@ JSON Format:
       } catch (e) { 
         logger.warn('AI JSON Parse warning, keeping safe title', { productId }); 
       }
+    }
+
+    // بلا وصف = فشل الـ AI: نترك الرابط للمحاولة القادمة بدل حفظ منتج ناقص
+    if (!productDetails.description) {
+      logger.warn('No AI description, link kept for retry', { productId });
+      return false;
     }
 
     if (isJunkProduct(finalTitle)) {
@@ -333,6 +355,7 @@ JSON Format:
     
   } catch (error) { 
     logger.error('Failed to snipe product', { productId, error: error.message }); 
+    return false;
   }
 }
 
@@ -367,15 +390,17 @@ async function runBulkSniper() {
     ALTER TABLE products ADD COLUMN IF NOT EXISTS temu_last_error TEXT;
   `);
 
+  const failedLinks = [];
   for (let i = 0; i < links.length; i++) {
-    await processUrl(links[i]);
+    if (await processUrl(links[i]) === false) failedLinks.push(links[i]);
     // 🛡️ تطبيق قانون الحماية التكتيكية (3 ثوانٍ بين كل عملية)
     if (i < links.length - 1) await sleep(CONFIG.apiDelay);
   }
   
   // تنظيف ملف الروابط بعد إتمام المهمة
-  fs.writeFileSync(filePath, '', 'utf8');
-  logger.info('🧹 links.txt cleaned successfully.');
+  fs.writeFileSync(filePath, failedLinks.map(l => `${l}\n`).join(''), 'utf8');
+  logger.info(`🧹 links.txt updated: ${links.length - failedLinks.length} done, ${failedLinks.length} kept for retry.`);
+  if (failedLinks.length === links.length) throw new Error('Every product failed. Check RAPIDAPI_KEY and AI keys.');
 }
 
 runBulkSniper()
