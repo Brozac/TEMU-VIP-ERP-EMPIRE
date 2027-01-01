@@ -1,8 +1,7 @@
 /**
- * 👑 TEMU VIP EMPIRE — AUTOMATED MIGRATION RUNNER
- * 
- * Scans migrations/ folder and executes all .sql files in sequential order.
- * Works flawlessly on Windows workstation without requiring psql in PATH.
+ * Initialize the ERP database without requiring the PostgreSQL CLI (psql).
+ * Loads .env from the repository root, creates the base schema, then applies
+ * the existing core migration and numbered migrations in order.
  */
 
 const path = require('path');
@@ -11,7 +10,7 @@ const fs = require('fs');
 const { Pool } = require('pg');
 
 if (!process.env.DATABASE_URL) {
-    console.error("❌ [FATAL] DATABASE_URL is missing in your .env file!");
+    console.error("DATABASE_URL is missing. Set it in the repository-root .env file.");
     process.exit(1);
 }
 
@@ -20,49 +19,46 @@ const pool = new Pool({
     connectionTimeoutMillis: 5000
 });
 
-async function runAllMigrations() {
-    console.log("══════════════════════════════════════════════════");
-    console.log("  🚀 RUNNING DATABASE MIGRATIONS (V2.0 Core)");
-    console.log("══════════════════════════════════════════════════\n");
-
+async function initializeDatabase() {
+    const repositoryRoot = path.resolve(__dirname, '..');
     const migrationsDir = __dirname;
-    const client = await pool.connect();
+    const sqlFiles = [
+        { name: 'schema.sql', path: path.join(repositoryRoot, 'schema.sql') },
+        { name: 'migration_v35.sql', path: path.join(repositoryRoot, 'migration_v35.sql') },
+        ...fs.readdirSync(migrationsDir)
+            .filter(file => /^\d+_.+\.sql$/.test(file))
+            .sort()
+            .map(file => ({ name: file, path: path.join(migrationsDir, file) })),
+    ];
 
+    let client;
     try {
-        // قراءة وترتيب كل ملفات الـ SQL في المجلد
-        const sqlFiles = fs.readdirSync(migrationsDir)
-            .filter(file => file.endsWith('.sql'))
-            .sort();
+        client = await pool.connect();
 
-        if (sqlFiles.length === 0) {
-            console.log("ℹ️ No .sql migration files found.");
-            return;
-        }
+        await client.query('SELECT 1');
+        console.log('Connected to PostgreSQL. Initializing ERP schema...');
 
         for (const file of sqlFiles) {
-            console.log(`▶️ Executing: [${file}]...`);
-            const filePath = path.join(migrationsDir, file);
-            const sqlContent = fs.readFileSync(filePath, 'utf8');
-
+            console.log(`Applying ${file.name}...`);
+            const sqlContent = fs.readFileSync(file.path, 'utf8');
             await client.query('BEGIN');
-            await client.query(sqlContent);
-            await client.query('COMMIT');
-
-            console.log(`   ✅ Successfully applied: ${file}\n`);
+            try {
+                await client.query(sqlContent);
+                await client.query('COMMIT');
+            } catch (error) {
+                await client.query('ROLLBACK');
+                throw new Error(`Failed while applying ${file.name}: ${error.message}`);
+            }
         }
 
-        console.log("══════════════════════════════════════════════════");
-        console.log("  🎉 ALL DATABASE MIGRATIONS COMPLETED SUCCESSFULLY!");
-        console.log("══════════════════════════════════════════════════\n");
-
+        console.log('ERP database schema and migrations are up to date.');
     } catch (error) {
-        await client.query('ROLLBACK').catch(() => {});
-        console.error("\n❌ [MIGRATION HALTED]:", error.message);
+        console.error(`Database initialization failed: ${error.message}`);
         process.exitCode = 1;
     } finally {
-        client.release();
+        if (client) client.release();
         await pool.end();
     }
 }
 
-runAllMigrations();
+initializeDatabase();

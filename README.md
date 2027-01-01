@@ -4,7 +4,7 @@ A single-admin operations dashboard for products, supplier purchase orders, Temu
 
 ## Setup
 
-1. Install Node.js 20 or newer and PostgreSQL.
+1. Install Node.js 20 or newer and PostgreSQL, or create a PostgreSQL database with a hosted provider. On Windows, pgAdmin can create a local database without using `psql`: right-click **Databases** → **Create** → **Database**, then name it `temu_erp`.
 2. Copy `.env.example` to `.env`.
 3. Set `DATABASE_URL`, a long unique `ERP_ADMIN_PASSWORD`, and an `ERP_SESSION_SECRET` with at least 32 random characters. For example:
 
@@ -13,15 +13,14 @@ A single-admin operations dashboard for products, supplier purchase orders, Temu
    ```
 
 4. Add the integration credentials you use (`TEMU_*`, `ALIBABA_API_KEY`, `GEMINI_API_KEY`, and `RAPIDAPI_KEY`) to `.env`. Never enter or commit credentials in source files.
-5. Install dependencies and initialize the database:
+5. Install dependencies and initialize the database from the project directory:
 
    ```sh
    npm ci
-   psql "$DATABASE_URL" -f schema.sql
-   node migrations/run_migration.js
+   npm run db:init
    ```
 
-   The SQL schema is safe to re-run and keeps existing records. Back up the database before applying migrations to an existing deployment.
+   Set `DATABASE_URL` in `.env` to the connection string for that database, for example `postgresql://postgres:YOUR_PASSWORD@localhost:5432/temu_erp`. The command reads it from `.env`, creates the base tables, and applies the migrations using the project's PostgreSQL driver. It works on Windows PowerShell and does not require `psql` installed or added to `PATH`. `DB_PASSWORD` on its own is not used; the password belongs in `DATABASE_URL` (URL-encode special characters). It is safe to run again; back up the database before applying migrations to an existing deployment.
 6. Start the app:
 
    ```sh
