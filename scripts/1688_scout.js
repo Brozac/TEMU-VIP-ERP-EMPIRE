@@ -88,18 +88,32 @@ async function runScout() {
         console.log('  ⏳ Waiting 12s for DOM hydration & anti-bot check...');
         await sleep(12000);
 
-        const currentUrl = page.url();
-        const pageTitle = await page.title();
-        if (
-            currentUrl.includes('login.1688.com') ||
-            currentUrl.includes('login.taobao.com') ||
-            currentUrl.includes('punish') ||
-            pageTitle.includes('验证码') ||
-            pageTitle.includes('登录')
-        ) {
+        const isBlocked = async () => {
+            const url = page.url();
+            const title = await page.title().catch(() => '');
+            return url.includes('login.1688.com') || url.includes('login.taobao.com') ||
+                url.includes('punish') || title.includes('验证码') || title.includes('登录');
+        };
+
+        let blocked = await isBlocked();
+        if (blocked && !isHeadless) {
+            // متصفح ظاهر: ننتظر حتى يحل المستخدم الكابتشا أو يسجل الدخول، ثم تُحفظ الكوكيز
+            console.log('  🔐 Solve the captcha / log in in the browser window (waiting up to 5 minutes)...');
+            for (let i = 0; i < 60 && blocked; i++) {
+                await sleep(5000);
+                blocked = await isBlocked();
+            }
+            if (!blocked) {
+                await page.goto(targetUrl, { waitUntil: 'domcontentloaded' });
+                await sleep(8000);
+                blocked = await isBlocked();
+            }
+        }
+
+        if (blocked) {
             console.error('  🚨 [CAPTCHA / LOGIN BLOCK] 1688 session expired or captcha triggered!');
             await sendTelegramAlert(
-                '🚨 *تنبيه عاجل: كابتشا أو انتهاء جلسة 1688!*\n\nتوقف الصياد الآلي لأن موقع 1688 طلب تسجيل الدخول أو حل كابتشا.\n👉 افتح لوحة التحكم وشغّل *Run 1688 Scout* يدوياً لمرة واحدة لحل الكابتشا وتجديد الكوكيز.'
+                '🚨 *تنبيه عاجل: كابتشا أو انتهاء جلسة 1688!*\n\n👉 شغّل `SCOUT_MISSION.bat` وحل الكابتشا في المتصفح لتجديد الكوكيز.'
             );
             process.exitCode = 2;
             return;
