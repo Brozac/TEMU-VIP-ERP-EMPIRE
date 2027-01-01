@@ -12,6 +12,7 @@ const { Pool } = require('pg');
 require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 const { cleanProductTitle, isJunkProduct } = require('./utils/productGuard');
 const logger = require('./utils/logger');
+const { sendTelegramAlert } = require('./utils/telegramAlert');
 
 const fetch = globalThis.fetch || require('node-fetch');
 const pool = new Pool({ 
@@ -26,7 +27,7 @@ const DETAILS_LOG = path.join(__dirname, '../data/product_details_log.jsonl');
 // ─── 1. استخراج الإعدادات والمتجر النشط ───
 const rawArgs = process.argv.slice(2);
 const storeArg = rawArgs.find(arg => arg.startsWith('--store='));
-const TARGET_STORE = storeArg ? storeArg.split('=')[1].toUpperCase() : (process.env.STORE_TYPE || 'B');
+let TARGET_STORE = storeArg ? storeArg.split('=')[1].toUpperCase() : (process.env.STORE_TYPE || 'B');
 
 const CONFIG = {
   // تطبيق قانون الـ 3.0x لـ Store B وقانون الرادار لـ Store A
@@ -220,26 +221,43 @@ function resolveSku(productId) {
 }
 
 // ترجع false فقط عند فشل مؤقت يستحق إعادة المحاولة
+function setStore(store) {
+  TARGET_STORE = store;
+  CONFIG.multiplier = store === 'B'
+    ? (parseFloat(process.env.STORE_B_MULTIPLIER) || 3.0)
+    : (parseFloat(process.env.STORE_A_MULTIPLIER) || 1.8);
+}
+
+const failed = (error) => ({ status: 'retry', error });
+
 async function processUrl(url) {
   const match = url.match(/offer\/(\d+)\.html/) || url.match(/itemId=(\d+)/) || url.match(/offerId=(\d+)/);
   const productId = match ? match[1] : null;
   if (!productId) {
     logger.warn('Invalid 1688 URL skipped', { url });
-    return;
+    return { status: 'rejected', error: 'Invalid 1688 URL' };
   }
 
   logger.info(`🎯 Sniping product [${productId}] for Store [${TARGET_STORE}]`);
   
   try {
     const data = await fetch1688WithRetry(productId);
-    if (!data) return false;
+    if (!data) return failed('1688 API rate limit');
 
     const itemData = data.data || data.result || data.item || data;
-    const rawTitle = extractString(itemData.title) || extractString(itemData.subject) || 'Imported Product';
+    const rawTitle = extractString(itemData.title) || extractString(itemData.subject) || extractString(itemData.name);
+    // بلا عنوان حقيقي لا نترك الـ AI يخترع منتجاً
+    if (!rawTitle) return failed('1688 API returned no product title');
     const rawDetailsText = extractDetailsText(itemData);
     
     let priceRMB = extractNumber(itemData?.item?.price) ?? 
-                   extractNumber(itemData?.price?.priceModel?.currentPrices?.[0]?.price) ?? 10.0;
+                   extractNumber(itemData?.price?.priceModel?.currentPrices?.[0]?.price) ??
+                   extractNumber(itemData?.mainPic?.offerInfoModel?.price) ??
+                   extractNumber(itemData?.priceInfo?.price) ??
+                   extractNumber(itemData?.priceRanges?.[0]?.price) ??
+                   extractNumber(itemData?.skuList?.[0]?.price);
+    // لا نخترع سعراً: سعر خاطئ يعني بيعاً بالخسارة
+    if (priceRMB === null) return failed('1688 API returned no price');
 
     // 🛡️ حساب التكلفة وسعر البيع بناءً على المتجر والـ Multiplier
     const costInUSD = priceRMB / CONFIG.exchangeRate;
@@ -310,12 +328,12 @@ JSON Format:
     // بلا وصف = فشل الـ AI: نترك الرابط للمحاولة القادمة بدل حفظ منتج ناقص
     if (!productDetails.description) {
       logger.warn('No AI description, link kept for retry', { productId });
-      return false;
+      return failed('AI did not return a description');
     }
 
     if (isJunkProduct(finalTitle)) {
       logger.info('❌ Junk/Defective product filtered out', { title: finalTitle });
-      return;
+      return { status: 'rejected', error: 'Filtered by product guard' };
     }
     finalTitle = cleanProductTitle(finalTitle);
 
@@ -352,10 +370,11 @@ JSON Format:
 
     appendDetailsLog({ sku: generatedSKU, url, title: finalTitle, store: TARGET_STORE, timestamp: new Date().toISOString() });
     logger.info(`✅ [SAVED] SKU: ${generatedSKU} | Store: ${TARGET_STORE} | Price: $${sellingPriceUSD} (${CONFIG.multiplier}x)`);
+    return { status: 'done', sku: generatedSKU };
     
   } catch (error) { 
     logger.error('Failed to snipe product', { productId, error: error.message }); 
-    return false;
+    return failed(error.message);
   }
 }
 
@@ -392,7 +411,7 @@ async function runBulkSniper() {
 
   const failedLinks = [];
   for (let i = 0; i < links.length; i++) {
-    if (await processUrl(links[i]) === false) failedLinks.push(links[i]);
+    if ((await processUrl(links[i])).status === 'retry') failedLinks.push(links[i]);
     // 🛡️ تطبيق قانون الحماية التكتيكية (3 ثوانٍ بين كل عملية)
     if (i < links.length - 1) await sleep(CONFIG.apiDelay);
   }
@@ -403,7 +422,44 @@ async function runBulkSniper() {
   if (failedLinks.length === links.length) throw new Error('Every product failed. Check RAPIDAPI_KEY and AI keys.');
 }
 
-runBulkSniper()
+const MAX_ATTEMPTS = 3;
+
+// وضع الطابور: يعالج روابط لوحة التحكم ويسجل حالة كل رابط
+async function runQueue() {
+  const { rows } = await pool.query(`
+    SELECT product_id, url, store_type, attempts FROM import_queue
+    WHERE status = 'pending' AND (attempts = 0 OR updated_at < NOW() - INTERVAL '5 minutes')
+    ORDER BY created_at LIMIT 20`);
+  let consecutiveFailures = 0;
+
+  for (const [i, job] of rows.entries()) {
+    setStore(job.store_type);
+    const sku = resolveSku(job.product_id);
+    const existing = await pool.query('SELECT 1 FROM products WHERE sku = $1', [sku]);
+    const result = existing.rows.length
+      ? { status: 'duplicate', sku }
+      : await processUrl(job.url);
+
+    const attempts = job.attempts + 1;
+    const status = result.status !== 'retry' ? result.status : attempts >= MAX_ATTEMPTS ? 'failed' : 'pending';
+    await pool.query(
+      `UPDATE import_queue SET status = $2, attempts = $3, sku = $4, error = $5, updated_at = NOW()
+       WHERE product_id = $1`,
+      [job.product_id, status, attempts, result.sku || null, result.error || null]
+    );
+    if (status === 'failed') await sendTelegramAlert(`⚠️ 1688 import failed: ${job.product_id} (${result.error})`);
+
+    // قاطع الدارة: 3 إخفاقات متتالية تعني عطلاً في API وليس في الروابط
+    consecutiveFailures = result.status === 'retry' ? consecutiveFailures + 1 : 0;
+    if (consecutiveFailures >= 3) {
+      logger.error('Import queue paused after 3 consecutive failures', { error: result.error });
+      break;
+    }
+    if (i < rows.length - 1 && result.status !== 'duplicate') await sleep(CONFIG.apiDelay);
+  }
+}
+
+(rawArgs.includes('--queue') ? runQueue() : runBulkSniper())
   .then(async () => {
     await pool.end();
     logger.info('🏁 Sniper completed all operations cleanly.');

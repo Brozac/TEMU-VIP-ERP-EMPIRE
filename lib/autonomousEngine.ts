@@ -2,6 +2,7 @@ import cron from 'node-cron';
 import { execFile, spawn, type ChildProcess } from 'child_process';
 import path from 'path';
 import fs from 'fs';
+import pool from './db';
 
 interface EngineState {
   isInitialized: boolean;
@@ -174,6 +175,20 @@ export function startAutonomousEngine() {
   appendLog(state.isPaused
     ? '👑 AUTONOMOUS ENGINE INITIALIZED — SCHEDULED AUTOPILOT IS PAUSED UNTIL ENABLED IN SETTINGS.'
     : '👑 TEMU VIP ERP AUTONOMOUS ENGINE INITIALIZED.');
+
+  // طابور الاستيراد: كل دقيقة، ويعمل حتى مع إيقاف Autopilot لأن المستخدم طلب الروابط بنفسه
+  cron.schedule('* * * * *', async () => {
+    try {
+      const pending = await pool.query(
+        `SELECT 1 FROM import_queue
+         WHERE status = 'pending' AND (attempts = 0 OR updated_at < NOW() - INTERVAL '5 minutes') LIMIT 1`
+      );
+      if (pending.rows.length === 0) return;
+      await runScriptAutonomous('IMPORT_QUEUE', 'scripts/bulk_1688_sniper_v2.js', ['--queue'], 20 * 60 * 1000, true);
+    } catch (error) {
+      appendLog(`❌ [SCHEDULE FAILED] Import queue: ${(error as Error).message}`);
+    }
+  });
 
   // 1. كل 30 دقيقة: الحصاد للمتجرين B و A ومزامنة الطلبيات
   cron.schedule('*/30 * * * *', async () => {

@@ -1,155 +1,141 @@
 'use client';
 
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+
+type Store = 'A' | 'B';
+interface Job {
+  product_id: string;
+  url: string;
+  store_type: Store;
+  status: 'pending' | 'done' | 'duplicate' | 'rejected' | 'failed';
+  attempts: number;
+  sku: string | null;
+  error: string | null;
+}
+
+const STATUS_STYLE: Record<Job['status'], string> = {
+  pending: 'bg-indigo-50 text-indigo-700',
+  done: 'bg-emerald-50 text-emerald-700',
+  duplicate: 'bg-gray-100 text-gray-600',
+  rejected: 'bg-amber-50 text-amber-700',
+  failed: 'bg-rose-50 text-rose-700',
+};
 
 export default function Import1688Form() {
   const router = useRouter();
-  const [url, setUrl] = useState('');
-  const [targetStore, setTargetStore] = useState<'B' | 'A'>('B'); // الافتراضي دائماً هو VIP
-  const [isLoading, setIsLoading] = useState(false);
-  const [message, setMessage] = useState<{ text: string; type: 'error' | 'success' | 'loading' | '' }>({ text: '', type: '' });
+  const [urls, setUrls] = useState('');
+  const [store, setStore] = useState<Store>('B');
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const doneCount = useRef<number | null>(null);
 
-  const handleImport = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanUrl = url.trim();
-
-    if (!cleanUrl.includes('1688.com')) {
-      setMessage({ text: '⚠️ Please enter a valid 1688.com product URL.', type: 'error' });
-      return;
-    }
-
-    setIsLoading(true);
-    setMessage({ 
-      text: `⏳ Dual-Engine AI is extracting 1688 data & copywriting for Store ${targetStore}... please wait.`, 
-      type: 'loading' 
-    });
-
+  const load = useCallback(async () => {
     try {
-      // إرسال الرابط والمتجر المستهدف إلى الـ API المخصص
+      const res = await fetch('/api/import-1688', { cache: 'no-store' });
+      const data = await res.json();
+      if (!res.ok) return setMessage(data.error || 'Server error');
+      const next: Job[] = data.jobs;
+      setJobs(next);
+      const done = next.filter((job) => job.status === 'done').length;
+      if (doneCount.current !== null && done > doneCount.current) router.refresh();
+      doneCount.current = done;
+    } catch {
+      setMessage('Cannot reach the server.');
+    }
+  }, [router]);
+
+  useEffect(() => {
+    const first = setTimeout(load, 0);
+    const timer = setInterval(load, 5000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+    };
+  }, [load]);
+
+  const submit = async (links: string, target: Store) => {
+    setBusy(true);
+    setMessage('');
+    try {
       const res = await fetch('/api/import-1688', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-          url: cleanUrl,
-          store: targetStore // 🛡️ تمرير المتجر لفرض الـ Multiplier المناسب
-        }),
+        body: JSON.stringify({ urls: links, store: target }),
       });
-
       const data = await res.json();
-
-      if (res.ok) {
-        const prod = data.product || {};
-        setMessage({ 
-          text: `✅ Success! Product [${prod.sku || 'Imported'}] added to Store ${targetStore} | Price: $${Number(prod.price || prod.selling_price || 0).toFixed(2)}`, 
-          type: 'success' 
-        });
-        setUrl(''); // تفريغ الخانة
-
-        // تحديث واجهة Next.js بسلاسة بدون وميض الشاشة البيضاء
-        setTimeout(() => {
-          router.refresh();
-        }, 1500);
-      } else {
-        setMessage({ text: `❌ Import Failed: ${data.error || 'Server error'}`, type: 'error' });
-      }
-    } catch (error) {
-      console.error(error);
-      setMessage({ text: '❌ Failed to connect to sniper service.', type: 'error' });
+      if (!res.ok) return setMessage(data.error || 'Server error');
+      setMessage(`Queued ${data.queued} link(s)${data.invalid ? `, ignored ${data.invalid} invalid` : ''}. Import starts within a minute.`);
+      setUrls('');
+      await load();
+    } catch {
+      setMessage('Cannot reach the server.');
     } finally {
-      setIsLoading(false);
+      setBusy(false);
     }
   };
 
   return (
-    <div className="bg-linear-to-r from-indigo-900/5 via-indigo-50/50 to-purple-50/50 rounded-2xl border border-indigo-100 p-6 mb-8 shadow-xs">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mb-3">
-        <h2 className="text-lg font-extrabold text-indigo-950 flex items-center gap-2 tracking-tight">
-          <span>🎯</span> Instant 1688 Sniper (Single URL)
-        </h2>
-
-        {/* 🛡️ خيار تحديد المتجر السريع */}
-        <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-indigo-200 shadow-2xs">
-          <button
-            type="button"
-            onClick={() => setTargetStore('B')}
-            className={`px-3 py-1 text-xs font-bold rounded-lg transition-all ${
-              targetStore === 'B' 
-                ? 'bg-amber-500 text-white shadow-xs' 
-                : 'text-gray-500 hover:text-gray-800'
-            }`}
-          >
-            👑 Store B (3.0x VIP)
-          </button>
-          <button
-            type="button"
-            onClick={() => setTargetStore('A')}
-            className={`px-3 py-1 text-xs font-bold rounded-lg transition-all ${
-              targetStore === 'A' 
-                ? 'bg-indigo-600 text-white shadow-xs' 
-                : 'text-gray-500 hover:text-gray-800'
-            }`}
-          >
-            🛡️ Store A (1.8x Radar)
-          </button>
+    <div className="bg-indigo-50/50 rounded-2xl border border-indigo-100 p-6 mb-8">
+      <div className="flex flex-col sm:flex-row justify-between gap-2 mb-3">
+        <h2 className="text-lg font-extrabold text-indigo-950">🎯 1688 Bulk Import</h2>
+        <div className="flex gap-1 bg-white p-1 rounded-xl border border-indigo-200">
+          {(['B', 'A'] as const).map((option) => (
+            <button
+              key={option}
+              type="button"
+              onClick={() => setStore(option)}
+              className={`px-3 py-1 text-xs font-bold rounded-lg ${store === option ? 'bg-indigo-600 text-white' : 'text-gray-500'}`}
+            >
+              {option === 'B' ? 'Store B (VIP)' : 'Store A (Radar)'}
+            </button>
+          ))}
         </div>
       </div>
 
-      <p className="text-xs text-indigo-800/80 mb-4 max-w-2xl leading-relaxed">
-        Paste any direct 1688 product link below. The AI extracts factory specs, generates a high-converting title & description under 78 characters, and injects it directly into PostgreSQL.
-      </p>
-      
-      <form onSubmit={handleImport} className="flex flex-col sm:flex-row gap-3">
-        <div className="relative flex-1">
-          <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-indigo-400">
-            🔗
-          </span>
-          <input 
-            type="url" 
-            required
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            placeholder="https://detail.1688.com/offer/..." 
-            className="w-full pl-10 pr-4 py-3 rounded-xl border border-indigo-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-mono text-gray-800 bg-white shadow-inner disabled:opacity-50 transition-all"
-            disabled={isLoading}
-          />
-        </div>
-
-        <button 
-          type="submit" 
-          disabled={isLoading || !url.trim()}
-          className={`px-6 py-3 rounded-xl font-bold text-sm text-white transition-all shadow-sm flex items-center justify-center gap-2 shrink-0 ${
-            isLoading 
-              ? 'bg-indigo-400 cursor-not-allowed' 
-              : targetStore === 'B'
-                ? 'bg-amber-600 hover:bg-amber-700 hover:shadow-md cursor-pointer'
-                : 'bg-indigo-600 hover:bg-indigo-700 hover:shadow-md cursor-pointer'
-          }`}
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          submit(urls, store);
+        }}
+        className="flex flex-col gap-3"
+      >
+        <textarea
+          rows={4}
+          required
+          value={urls}
+          onChange={(event) => setUrls(event.target.value)}
+          placeholder={'Paste up to 100 links, one per line\nhttps://detail.1688.com/offer/....html'}
+          className="w-full p-3 rounded-xl border border-indigo-200 bg-white text-sm font-mono text-gray-800"
+        />
+        <button
+          type="submit"
+          disabled={busy || !urls.trim()}
+          className="self-end px-6 py-3 rounded-xl font-bold text-sm text-white bg-indigo-600 disabled:opacity-50"
         >
-          {isLoading ? (
-            <>
-              <svg className="animate-spin h-4 w-4 text-white" viewBox="0 0 24 24">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none"></circle>
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-              </svg>
-              Sniping Product...
-            </>
-          ) : (
-            `🪄 Snipe to Store ${targetStore}`
-          )}
+          {busy ? 'Sending…' : `Import to Store ${store}`}
         </button>
       </form>
 
-      {/* رسائل التنبيه التفاعلية */}
-      {message.text && (
-        <div className={`mt-4 p-3.5 rounded-xl text-xs font-semibold flex items-center gap-2 border transition-all ${
-          message.type === 'error' ? 'bg-rose-50 text-rose-800 border-rose-200' : 
-          message.type === 'success' ? 'bg-emerald-50 text-emerald-800 border-emerald-200 shadow-2xs' : 
-          'bg-indigo-50 text-indigo-800 border-indigo-200 animate-pulse'
-        }`}>
-          <span>{message.type === 'loading' ? '⚡' : message.type === 'success' ? '🎯' : '⚠️'}</span>
-          <span>{message.text}</span>
-        </div>
+      {message && <p className="mt-3 text-xs font-semibold text-indigo-900">{message}</p>}
+
+      {jobs.length > 0 && (
+        <ul className="mt-4 max-h-72 overflow-auto divide-y divide-indigo-100 bg-white rounded-xl border border-indigo-100">
+          {jobs.map((job) => (
+            <li key={job.product_id} className="flex items-center gap-3 p-2 text-xs">
+              <span className={`px-2 py-0.5 rounded font-bold ${STATUS_STYLE[job.status]}`}>{job.status}</span>
+              <a href={job.url} target="_blank" rel="noreferrer" className="font-mono text-gray-700">{job.product_id}</a>
+              <span className="text-gray-500">Store {job.store_type}</span>
+              <span className="flex-1 truncate text-gray-500">{job.error || job.sku}</span>
+              {(job.status === 'failed' || job.status === 'rejected') && (
+                <button type="button" onClick={() => submit(job.url, job.store_type)} className="font-bold text-indigo-600">
+                  Retry
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );
