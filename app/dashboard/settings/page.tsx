@@ -17,6 +17,7 @@ export default function SettingsPage() {
     autoHarvestHours: 24,
     autoSyncSales: true,
     autoPilotEnabled: false,
+    autoJitEnabled: true,
     autoPurgeEnabled: false,
     currency: 'USD',
   });
@@ -40,6 +41,7 @@ export default function SettingsPage() {
             autoHarvestHours: data.autoHarvestHours ?? prev.autoHarvestHours,
             autoSyncSales: data.autoSyncSales ?? prev.autoSyncSales,
             autoPilotEnabled: data.autoPilotEnabled ?? prev.autoPilotEnabled,
+            autoJitEnabled: data.autoJitEnabled ?? prev.autoJitEnabled,
             autoPurgeEnabled: data.autoPurgeEnabled ?? prev.autoPurgeEnabled,
             currency: data.currency ?? prev.currency,
           }));
@@ -215,6 +217,21 @@ export default function SettingsPage() {
                   </span>
                 </label>
               </div>
+
+              <label className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+                <input
+                  type="checkbox"
+                  checked={settings.autoJitEnabled}
+                  onChange={(e) => setSettings({ ...settings, autoJitEnabled: e.target.checked })}
+                  className="mt-1 h-4 w-4 text-emerald-600"
+                />
+                <span>
+                  <span className="block text-sm font-bold text-emerald-950">Enable automatic JIT purchase-order generation</span>
+                  <span className="mt-1 block text-xs text-emerald-800">
+                    The sales harvest creates one internal draft PO for each new, non-cancelled sold item and protects products with open POs from cleanup. This does not place or pay orders on 1688.
+                  </span>
+                </span>
+              </label>
             </div>
 
             {/* ── 2. محركات الذكاء الاصطناعي (Dual-Engine AI) ── */}

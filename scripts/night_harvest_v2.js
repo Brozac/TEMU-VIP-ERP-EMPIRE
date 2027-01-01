@@ -338,7 +338,7 @@ async function harvest() {
         ]);
 
         // ⚡ محرك JIT: توليد أمر شراء فوري تلقائي لأي طلبية جديدة غير ملغاة
-        if (!isCancelledOrRefunded && prodRes.rows.length > 0) {
+        if (process.env.AUTO_JIT_ENABLED !== 'false' && !isCancelledOrRefunded && prodRes.rows.length > 0) {
           const cleanOrderSuffix = item.orderId.slice(-8);
           const jitPoNumber = `JIT-${actualStore}-${cleanOrderSuffix}-${item.skuSn}`.substring(0, 48);
 

@@ -15,6 +15,7 @@ export async function register() {
         AUTO_HARVEST_HOURS: String(settings.autoHarvestHours),
         AUTO_SYNC_SALES: String(settings.autoSyncSales),
         AUTO_PILOT_ENABLED: String(settings.autoPilotEnabled === true),
+        AUTO_JIT_ENABLED: String(settings.autoJitEnabled !== false),
         AUTO_PURGE_ENABLED: String(settings.autoPurgeEnabled === true),
       };
       for (const [key, value] of Object.entries(envSettings)) {

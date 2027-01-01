@@ -19,6 +19,7 @@ const DEFAULT_SETTINGS = {
   autoHarvestHours: 24,
   autoSyncSales: true,
   autoPilotEnabled: false,
+  autoJitEnabled: true,
   autoPurgeEnabled: false,
   currency: 'USD'
 };
@@ -131,6 +132,7 @@ export async function POST(request: NextRequest) {
     }
     if (typeof updatedSettings.autoSyncSales !== 'boolean' ||
         typeof updatedSettings.autoPilotEnabled !== 'boolean' ||
+        typeof updatedSettings.autoJitEnabled !== 'boolean' ||
         typeof updatedSettings.autoPurgeEnabled !== 'boolean') {
       return NextResponse.json({ error: 'Automation settings must be enabled or disabled.' }, { status: 400 });
     }
@@ -146,6 +148,7 @@ export async function POST(request: NextRequest) {
     process.env.AUTO_HARVEST_HOURS = String(updatedSettings.autoHarvestHours);
     process.env.AUTO_SYNC_SALES = String(updatedSettings.autoSyncSales);
     process.env.AUTO_PILOT_ENABLED = String(updatedSettings.autoPilotEnabled);
+    process.env.AUTO_JIT_ENABLED = String(updatedSettings.autoJitEnabled);
     process.env.AUTO_PURGE_ENABLED = String(updatedSettings.autoPurgeEnabled);
     await toggleEnginePause(!updatedSettings.autoPilotEnabled, false);
 

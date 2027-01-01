@@ -5,6 +5,7 @@ import { useState, useRef, useEffect } from 'react';
 interface EngineStatus {
   isInitialized: boolean;
   isPaused: boolean;
+  autoJitEnabled: boolean;
   autoPurgeEnabled: boolean;
   isBusy: boolean;
   currentTask: string | null;
@@ -203,7 +204,7 @@ export default function CommandCenter({ activeStore = 'B' }: { activeStore: stri
             <div className="text-[11px] text-gray-400 mt-0.5 font-mono">
               {engineStatus?.isBusy 
                 ? `⚡ Running Now: ${engineStatus.currentTask}` 
-                : `🕒 Auto-Schedule: Harvest (30m) • Temu Sync (15m) • Store B/A Pipeline (6h) • Weekly Cleanup: ${engineStatus?.autoPurgeEnabled ? 'LIVE DELETE' : 'DRY RUN'}`}
+                : `🕒 Auto-Schedule: JIT ${engineStatus?.autoJitEnabled ? 'ON' : 'OFF'} (30m) • Temu Sync (15m) • Store B/A Pipeline (6h) • Weekly Cleanup: ${engineStatus?.autoPurgeEnabled ? 'LIVE DELETE' : 'DRY RUN'}`}
             </div>
           </div>
         </div>

@@ -88,10 +88,11 @@ function runScriptAutonomous(
   taskName: string,
   scriptRelativePath: string,
   args: string[] = [],
-  timeoutMs: number = 15 * 60 * 1000
+  timeoutMs: number = 15 * 60 * 1000,
+  allowWhenPaused = false
 ): Promise<void> {
   return new Promise((resolve, reject) => {
-    if (state.isPaused) {
+    if (state.isPaused && !allowWhenPaused) {
       appendLog(`⏸️ [PAUSED] ${taskName} skipped (Engine paused by CEO).`);
       return resolve();
     }
@@ -199,18 +200,28 @@ export function startAutonomousEngine() {
   // 1. كل 30 دقيقة: الحصاد للمتجرين B و A ومزامنة الطلبيات
   cron.schedule('*/30 * * * *', async () => {
     try {
-      if (process.env.AUTO_SYNC_SALES !== 'false') {
-        const harvestHours = process.env.AUTO_HARVEST_HOURS || '24';
-        for (const store of ['B', 'A'] as const) {
-          if (!hasTemuCredentials(store)) {
-            appendLog(`⏭️ [SKIPPED] Store ${store} sales harvest: Temu app key, secret, store token, and mall ID must be configured.`);
-            continue;
-          }
-          await runScriptAutonomous(`NIGHT_HARVEST_${store}`, 'scripts/night_harvest_v2.js', [`--hours=${harvestHours}`, `--store=${store}`], 10 * 60 * 1000);
-          await syncOrdersEndpoint(store);
+      const autoJitEnabled = process.env.AUTO_JIT_ENABLED !== 'false';
+      const autoSyncSalesEnabled = process.env.AUTO_SYNC_SALES !== 'false';
+      if (!autoJitEnabled && (!autoSyncSalesEnabled || state.isPaused)) {
+        appendLog('⏸️ [SKIPPED] Scheduled sales harvest is disabled.');
+        return;
+      }
+
+      const harvestHours = process.env.AUTO_HARVEST_HOURS || '24';
+      for (const store of ['B', 'A'] as const) {
+        if (!hasTemuCredentials(store)) {
+          appendLog(`⏭️ [SKIPPED] Store ${store} sales harvest: Temu app key, secret, store token, and mall ID must be configured.`);
+          continue;
         }
-      } else {
-        appendLog('⏸️ [SKIPPED] Automated sales and order sync is disabled in System Settings.');
+        const runJitWhilePaused = autoJitEnabled;
+        await runScriptAutonomous(
+          `${autoJitEnabled ? 'JIT_HARVEST' : 'NIGHT_HARVEST'}_${store}`,
+          'scripts/night_harvest_v2.js',
+          [`--hours=${harvestHours}`, `--store=${store}`],
+          10 * 60 * 1000,
+          runJitWhilePaused
+        );
+        if (autoSyncSalesEnabled && !state.isPaused) await syncOrdersEndpoint(store);
       }
     } catch (error) {
       appendLog(`❌ [SCHEDULE FAILED] Sales harvest: ${(error as Error).message}`);
@@ -329,6 +340,7 @@ export function getEngineStatus() {
     isInitialized: state.isInitialized,
     isPaused: state.isPaused,
     autoPilotEnabled: !state.isPaused,
+    autoJitEnabled: process.env.AUTO_JIT_ENABLED !== 'false',
     autoPurgeEnabled: process.env.AUTO_PURGE_ENABLED === 'true',
     isBusy: state.isBusy,
     currentTask: state.currentTask,
