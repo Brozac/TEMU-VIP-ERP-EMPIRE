@@ -34,5 +34,6 @@ A single-admin operations dashboard for products, supplier purchase orders, Temu
 - The dashboard and API require the admin password; sessions use an HTTP-only, same-site cookie.
 - Keep `.env` and the local `data/` directory private and backed up. Settings saved in the dashboard are applied to automations on the running Node.js server.
 - Scheduled automation runs inside the persistent Next.js Node.js process. Do not rely on a serverless deployment to keep cron jobs alive.
-- Use the Settings page to control exchange rate, store multipliers, sales synchronization, harvest lookback, and dead-stock thresholds.
+- Scheduled Autopilot starts paused by default. Enable it from Settings only after verifying credentials, prices, store assignments, and inventory. The weekly destructive cleanup remains a separate opt-in; while disabled, its scheduled run is dry-run only.
+- Use the Settings page to control exchange rate, store multipliers, sales synchronization, harvest lookback, Autopilot, and dead-stock thresholds.
 - Script-triggering endpoints accept only the defined store/action choices. Keep the application behind HTTPS when accessed outside localhost.

@@ -19,7 +19,7 @@ declare global {
 
 const state: EngineState = global.__autonomousEngineState || {
   isInitialized: false,
-  isPaused: false,
+  isPaused: process.env.AUTO_PILOT_ENABLED !== 'true',
   isBusy: false,
   currentTask: null,
   lastRun: {},
@@ -40,6 +40,32 @@ function appendLog(message: string) {
   const logDir = path.join(process.cwd(), 'logs');
   if (!fs.existsSync(logDir)) fs.mkdirSync(logDir, { recursive: true });
   fs.appendFileSync(path.join(logDir, 'autonomous.log'), formatted + '\n');
+}
+
+function hasTemuCredentials(store: 'A' | 'B') {
+  return Boolean(
+    process.env.TEMU_APP_KEY &&
+    process.env.TEMU_APP_SECRET &&
+    (process.env[`TEMU_ACCESS_TOKEN_${store}`] || process.env.TEMU_ACCESS_TOKEN) &&
+    process.env[`TEMU_MALL_ID_${store}`]
+  );
+}
+
+async function sendAutomationAlert(message: string) {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const chatId = process.env.TELEGRAM_CHAT_ID;
+  if (!token || !chatId) return;
+
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, text: `TEMU ERP automation alert:\n${message}` }),
+    });
+    if (!response.ok) appendLog(`⚠️ [ALERT FAILED] Telegram returned HTTP ${response.status}.`);
+  } catch (error) {
+    appendLog(`⚠️ [ALERT FAILED] ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 function killProcessTree(child?: ChildProcess, signal: NodeJS.Signals = 'SIGTERM') {
@@ -130,7 +156,7 @@ function runScriptAutonomous(
   });
 }
 
-async function syncOrdersEndpoint() {
+async function syncOrdersEndpoint(store: 'A' | 'B') {
   if (state.isPaused || state.isBusy) return;
   if (process.env.AUTO_SYNC_SALES === 'false') {
     appendLog('⏸️ [SKIPPED] Scheduled sales synchronization is disabled in System Settings.');
@@ -139,16 +165,23 @@ async function syncOrdersEndpoint() {
   state.isBusy = true;
   state.currentTask = 'ORDERS_SYNC';
   try {
-    appendLog('🔄 [START] Syncing Temu Orders...');
-    const res = await fetch('http://localhost:3000/api/orders/sync', {
+    appendLog(`🔄 [START] Syncing Temu Orders for Store ${store}...`);
+    const internalUrl = process.env.ERP_INTERNAL_URL || `http://127.0.0.1:${process.env.PORT || '3000'}`;
+    const res = await fetch(`${internalUrl}/api/orders/sync`, {
       method: 'POST',
-      headers: { Cookie: `${SESSION_COOKIE}=${createSessionToken()}` },
+      headers: {
+        Cookie: `${SESSION_COOKIE}=${createSessionToken()}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ store }),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    appendLog(`✅ [DONE] Orders Sync status: ${res.status}`);
-    state.lastRun['ORDERS_SYNC'] = new Date().toISOString();
+    appendLog(`✅ [DONE] Orders Sync for Store ${store}: ${res.status}`);
+    state.lastRun[`ORDERS_SYNC_${store}`] = new Date().toISOString();
   } catch (error: unknown) {
-    appendLog(`❌ [ERR] Orders Sync failed: ${error instanceof Error ? error.message : String(error)}`);
+    const message = error instanceof Error ? error.message : String(error);
+    appendLog(`❌ [ERR] Orders Sync failed: ${message}`);
+    await sendAutomationAlert(`Order synchronization failed for Store ${store}. Check autonomous.log.`);
   } finally {
     state.isBusy = false;
     state.currentTask = null;
@@ -157,22 +190,31 @@ async function syncOrdersEndpoint() {
 
 export function startAutonomousEngine() {
   if (state.isInitialized) return;
+  state.isPaused = process.env.AUTO_PILOT_ENABLED !== 'true';
   state.isInitialized = true;
-  appendLog('👑 TEMU VIP ERP AUTONOMOUS ENGINE INITIALIZED (ZERO-TOUCH)');
+  appendLog(state.isPaused
+    ? '👑 AUTONOMOUS ENGINE INITIALIZED — SCHEDULED AUTOPILOT IS PAUSED UNTIL ENABLED IN SETTINGS.'
+    : '👑 TEMU VIP ERP AUTONOMOUS ENGINE INITIALIZED.');
 
   // 1. كل 30 دقيقة: الحصاد للمتجرين B و A ومزامنة الطلبيات
   cron.schedule('*/30 * * * *', async () => {
     try {
       if (process.env.AUTO_SYNC_SALES !== 'false') {
         const harvestHours = process.env.AUTO_HARVEST_HOURS || '24';
-        await runScriptAutonomous('NIGHT_HARVEST_B', 'scripts/night_harvest_v2.js', [`--hours=${harvestHours}`, '--store=B'], 10 * 60 * 1000);
-        await runScriptAutonomous('NIGHT_HARVEST_A', 'scripts/night_harvest_v2.js', [`--hours=${harvestHours}`, '--store=A'], 10 * 60 * 1000);
-        await syncOrdersEndpoint();
+        for (const store of ['B', 'A'] as const) {
+          if (!hasTemuCredentials(store)) {
+            appendLog(`⏭️ [SKIPPED] Store ${store} sales harvest: Temu app key, secret, store token, and mall ID must be configured.`);
+            continue;
+          }
+          await runScriptAutonomous(`NIGHT_HARVEST_${store}`, 'scripts/night_harvest_v2.js', [`--hours=${harvestHours}`, `--store=${store}`], 10 * 60 * 1000);
+          await syncOrdersEndpoint(store);
+        }
       } else {
         appendLog('⏸️ [SKIPPED] Automated sales and order sync is disabled in System Settings.');
       }
     } catch (error) {
       appendLog(`❌ [SCHEDULE FAILED] Sales harvest: ${(error as Error).message}`);
+      await sendAutomationAlert('Scheduled sales harvest failed. Check autonomous.log.');
     }
   });
 
@@ -188,6 +230,7 @@ export function startAutonomousEngine() {
       );
     } catch (error) {
       appendLog(`❌ [SCHEDULE FAILED] Store B pipeline: ${(error as Error).message}`);
+      await sendAutomationAlert('Scheduled Store B pipeline failed. Check autonomous.log.');
     }
   });
 
@@ -202,26 +245,28 @@ export function startAutonomousEngine() {
       );
     } catch (error) {
       appendLog(`❌ [SCHEDULE FAILED] Store A pipeline: ${(error as Error).message}`);
+      await sendAutomationAlert('Scheduled Store A pipeline failed. Check autonomous.log.');
     }
   });
 
   // 4. كل 15 دقيقة: رفع المنتجات المعدلة إلى Temu
   cron.schedule('*/15 * * * *', async () => {
     try {
-      await runScriptAutonomous(
-        'TEMU_API_PUBLISHER_B',
-        'scripts/temuApiPublisher.js',
-        ['publish', 'B'],
-        10 * 60 * 1000
-      );
-      await runScriptAutonomous(
-        'TEMU_API_PUBLISHER_A',
-        'scripts/temuApiPublisher.js',
-        ['publish', 'A'],
-        10 * 60 * 1000
-      );
+      for (const store of ['B', 'A'] as const) {
+        if (!hasTemuCredentials(store)) {
+          appendLog(`⏭️ [SKIPPED] Store ${store} publisher: Temu app key, secret, store token, and mall ID must be configured.`);
+          continue;
+        }
+        await runScriptAutonomous(
+          `TEMU_API_PUBLISHER_${store}`,
+          'scripts/temuApiPublisher.js',
+          ['publish', store],
+          10 * 60 * 1000
+        );
+      }
     } catch (error) {
       appendLog(`❌ [SCHEDULE FAILED] Temu publisher: ${(error as Error).message}`);
+      await sendAutomationAlert('Scheduled Temu publishing failed. Check autonomous.log.');
     }
   });
 
@@ -233,24 +278,47 @@ export function startAutonomousEngine() {
         await runScriptAutonomous(
           'GUILLOTINE_FRIDAY_B',
           'scripts/GUILLOTINE_FRIDAY_v2.js',
-          ['B', '--execute'],
+          process.env.AUTO_PURGE_ENABLED === 'true' ? ['B', '--execute'] : ['B'],
           10 * 60 * 1000
         );
         await runScriptAutonomous(
           'GUILLOTINE_FRIDAY_A',
           'scripts/GUILLOTINE_FRIDAY_v2.js',
-          ['A', '--execute'],
+          process.env.AUTO_PURGE_ENABLED === 'true' ? ['A', '--execute'] : ['A'],
           10 * 60 * 1000
         );
       } catch (error) {
         appendLog(`❌ [SCHEDULE FAILED] Weekly cleanup: ${(error as Error).message}`);
+        await sendAutomationAlert('Scheduled weekly cleanup failed. Check autonomous.log.');
       }
     },
     { timezone: 'Africa/Algiers' }
   );
 }
 
-export function toggleEnginePause(pause: boolean) {
+export async function toggleEnginePause(pause: boolean, persist = true) {
+  if (persist) {
+    const settingsPath = path.join(process.cwd(), 'data', 'settings.json');
+    let settings: Record<string, unknown> = {};
+    try {
+      const currentSettings = JSON.parse(await fs.promises.readFile(settingsPath, 'utf8'));
+      if (currentSettings && typeof currentSettings === 'object' && !Array.isArray(currentSettings)) {
+        settings = currentSettings;
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+
+    await fs.promises.mkdir(path.dirname(settingsPath), { recursive: true });
+    await fs.promises.writeFile(
+      settingsPath,
+      JSON.stringify({ ...settings, autoPilotEnabled: !pause, updatedAt: new Date().toISOString() }, null, 2),
+      { encoding: 'utf8', mode: 0o600 }
+    );
+    await fs.promises.chmod(settingsPath, 0o600);
+  }
+
+  process.env.AUTO_PILOT_ENABLED = String(!pause);
   state.isPaused = pause;
   appendLog(pause ? '⏸️ [CEO OVERRIDE] Autonomous Engine PAUSED.' : '▶️ [CEO OVERRIDE] Autonomous Engine RESUMED.');
   return getEngineStatus();
@@ -260,6 +328,8 @@ export function getEngineStatus() {
   return {
     isInitialized: state.isInitialized,
     isPaused: state.isPaused,
+    autoPilotEnabled: !state.isPaused,
+    autoPurgeEnabled: process.env.AUTO_PURGE_ENABLED === 'true',
     isBusy: state.isBusy,
     currentTask: state.currentTask,
     lastRun: state.lastRun,

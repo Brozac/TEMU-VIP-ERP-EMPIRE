@@ -1,6 +1,7 @@
 import { promises as fs } from 'fs';
 import path from 'path';
 import { NextRequest, NextResponse } from 'next/server';
+import { toggleEnginePause } from '@/lib/autonomousEngine';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -17,6 +18,8 @@ const DEFAULT_SETTINGS = {
   guillotineAgeDays: 7,
   autoHarvestHours: 24,
   autoSyncSales: true,
+  autoPilotEnabled: false,
+  autoPurgeEnabled: false,
   currency: 'USD'
 };
 
@@ -126,8 +129,10 @@ export async function POST(request: NextRequest) {
     if (!validNumbers || typeof updatedSettings.currency !== 'string' || !/^[A-Z]{3}$/.test(updatedSettings.currency)) {
       return NextResponse.json({ error: 'One or more settings values are invalid.' }, { status: 400 });
     }
-    if (typeof updatedSettings.autoSyncSales !== 'boolean') {
-      return NextResponse.json({ error: 'Auto-sync setting must be enabled or disabled.' }, { status: 400 });
+    if (typeof updatedSettings.autoSyncSales !== 'boolean' ||
+        typeof updatedSettings.autoPilotEnabled !== 'boolean' ||
+        typeof updatedSettings.autoPurgeEnabled !== 'boolean') {
+      return NextResponse.json({ error: 'Automation settings must be enabled or disabled.' }, { status: 400 });
     }
 
     await fs.writeFile(settingsPath, JSON.stringify(updatedSettings, null, 2), { encoding: 'utf8', mode: 0o600 });
@@ -140,6 +145,9 @@ export async function POST(request: NextRequest) {
     process.env.GUILLOTINE_AGE_DAYS = String(updatedSettings.guillotineAgeDays);
     process.env.AUTO_HARVEST_HOURS = String(updatedSettings.autoHarvestHours);
     process.env.AUTO_SYNC_SALES = String(updatedSettings.autoSyncSales);
+    process.env.AUTO_PILOT_ENABLED = String(updatedSettings.autoPilotEnabled);
+    process.env.AUTO_PURGE_ENABLED = String(updatedSettings.autoPurgeEnabled);
+    await toggleEnginePause(!updatedSettings.autoPilotEnabled, false);
 
     console.log('⚙️ System settings updated successfully.');
     return NextResponse.json({ success: true, settings: getPublicSettings(updatedSettings) });

@@ -69,7 +69,7 @@ function getNextAutoUrl(store) {
   logger.info(`🎯 [AUTO-NICHE] Selected Keyword #${idx + 1}/${list.length} for Store ${store}: "${keyword}"`);
   
   // البحث في 1688 مع الترتيب حسب الأكثر مبيعاً (sortType=va_sales)
-  return `https://1688.com{encodeURIComponent(keyword)}&sortType=va_sales`;
+  return `https://s.1688.com/selloffer/offer_search.htm?keywords=${encodeURIComponent(keyword)}&sortType=va_sales`;
 }
 
 

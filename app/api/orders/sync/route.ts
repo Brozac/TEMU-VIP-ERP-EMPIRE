@@ -14,7 +14,6 @@ const pool = new Pool({
 
 const APP_KEY = process.env.TEMU_APP_KEY;
 const APP_SECRET = process.env.TEMU_APP_SECRET || '';
-const ACCESS_TOKEN = process.env.TEMU_ACCESS_TOKEN;
 const BASE_URL = process.env.TEMU_BASE_URL || 'https://openapi-b-global.temu.com/openapi/router';
 
 type JsonRecord = Record<string, unknown>;
@@ -50,9 +49,38 @@ function parseTemuDate(rawTime: unknown): Date {
   return isNaN(d.getTime()) ? new Date() : d;
 }
 
-export async function POST() {
-  if (!APP_KEY || !ACCESS_TOKEN || !APP_SECRET) {
-    return NextResponse.json({ error: 'Temu credentials missing in .env' }, { status: 500 });
+export async function POST(request: Request) {
+  let body: JsonRecord = {};
+  const rawBody = await request.text();
+  if (rawBody.trim()) {
+    let parsedBody: unknown;
+    try {
+      parsedBody = JSON.parse(rawBody);
+    } catch {
+      return NextResponse.json({ error: 'Invalid JSON body.' }, { status: 400 });
+    }
+    const parsedRecord = asRecord(parsedBody);
+    if (!parsedRecord) {
+      return NextResponse.json({ error: 'Request body must be a JSON object.' }, { status: 400 });
+    }
+    body = parsedRecord;
+  }
+
+  const requestedStore = body.store === undefined ? 'B' : body.store;
+  if (requestedStore !== 'A' && requestedStore !== 'B') {
+    return NextResponse.json({ error: 'Store must be A or B.' }, { status: 400 });
+  }
+  const store = requestedStore;
+  const accessToken = process.env[`TEMU_ACCESS_TOKEN_${store}`] || process.env.TEMU_ACCESS_TOKEN;
+  const configuredLookbackHours = Number.parseInt(process.env.AUTO_HARVEST_HOURS || '24', 10);
+  const lookbackHours = Number.isInteger(configuredLookbackHours) &&
+      configuredLookbackHours > 0 &&
+      configuredLookbackHours <= 720
+    ? configuredLookbackHours
+    : 24;
+
+  if (!APP_KEY || !accessToken || !APP_SECRET) {
+    return NextResponse.json({ error: `Temu credentials for Store ${store} are missing in .env.` }, { status: 500 });
   }
 
   try {
@@ -61,10 +89,10 @@ export async function POST() {
     const params: JsonRecord = {
       type: 'bg.local.order.list.get',
       app_key: APP_KEY,
-      access_token: ACCESS_TOKEN,
+      access_token: accessToken,
       timestamp: String(ts),
       data_type: 'JSON',
-      start_time: String(ts - 86400), // آخر 24 ساعة
+      start_time: String(ts - lookbackHours * 3600),
       end_time: String(ts)
     };
     params.sign = generateSign(params, APP_SECRET);
@@ -126,11 +154,11 @@ export async function POST() {
           [rawSku]
         );
         
-        let detectedStore = 'B';
+        let detectedStore: 'A' | 'B' = store;
         let sellingPrice = gross > 0 ? (gross / quantity) : 10.0;
 
         if (productRes.rows.length > 0) {
-          detectedStore = productRes.rows[0].store_type || 'B';
+          detectedStore = productRes.rows[0].store_type === 'A' ? 'A' : 'B';
           sellingPrice = parseFloat(productRes.rows[0].selling_price) || sellingPrice;
         }
 

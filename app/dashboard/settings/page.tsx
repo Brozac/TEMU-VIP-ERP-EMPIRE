@@ -16,6 +16,8 @@ export default function SettingsPage() {
     guillotineAgeDays: 7,
     autoHarvestHours: 24,
     autoSyncSales: true,
+    autoPilotEnabled: false,
+    autoPurgeEnabled: false,
     currency: 'USD',
   });
 
@@ -37,6 +39,8 @@ export default function SettingsPage() {
             guillotineAgeDays: data.guillotineAgeDays ?? prev.guillotineAgeDays,
             autoHarvestHours: data.autoHarvestHours ?? prev.autoHarvestHours,
             autoSyncSales: data.autoSyncSales ?? prev.autoSyncSales,
+            autoPilotEnabled: data.autoPilotEnabled ?? prev.autoPilotEnabled,
+            autoPurgeEnabled: data.autoPurgeEnabled ?? prev.autoPurgeEnabled,
             currency: data.currency ?? prev.currency,
           }));
         }
@@ -156,6 +160,63 @@ export default function SettingsPage() {
               </div>
             </div>
 
+            <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-6 space-y-5">
+              <div className="border-b border-gray-100 pb-3">
+                <h2 className="text-lg font-bold text-gray-800 flex items-center gap-2">
+                  <span>🤖</span> Autopilot & Sales Synchronization
+                </h2>
+                <p className="text-xs text-gray-500 mt-1">
+                  These switches are saved on this server and continue after a restart. The server must stay online for scheduled work.
+                </p>
+              </div>
+
+              <label className="flex items-start gap-3 rounded-xl border border-indigo-200 bg-indigo-50 p-4">
+                <input
+                  type="checkbox"
+                  checked={settings.autoPilotEnabled}
+                  onChange={(e) => setSettings({ ...settings, autoPilotEnabled: e.target.checked })}
+                  className="mt-1 h-4 w-4 text-indigo-600"
+                />
+                <span>
+                  <span className="block text-sm font-bold text-indigo-950">Enable scheduled autopilot</span>
+                  <span className="mt-1 block text-xs text-indigo-800">
+                    Runs scheduled store pipelines and Temu publishing. Keep disabled until both stores, credentials, prices, and inventory rules are verified.
+                  </span>
+                </span>
+              </label>
+
+              <div className="grid gap-5 md:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-gray-700">
+                    Sales lookback window (hours)
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="720"
+                    required
+                    value={settings.autoHarvestHours}
+                    onChange={(e) => setSettings({ ...settings, autoHarvestHours: Number.parseInt(e.target.value, 10) || 24 })}
+                    className="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm font-bold text-gray-900 outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                  <p className="mt-1 text-[11px] text-gray-500">The scheduled sales harvest repeats every 30 minutes using this time window.</p>
+                </div>
+
+                <label className="flex items-start gap-3 rounded-xl border border-gray-200 p-4">
+                  <input
+                    type="checkbox"
+                    checked={settings.autoSyncSales}
+                    onChange={(e) => setSettings({ ...settings, autoSyncSales: e.target.checked })}
+                    className="mt-1 h-4 w-4 text-indigo-600"
+                  />
+                  <span>
+                    <span className="block text-sm font-semibold text-gray-800">Automatically harvest sales and sync orders</span>
+                    <span className="mt-1 block text-xs text-gray-500">This runs only when scheduled autopilot is enabled.</span>
+                  </span>
+                </label>
+              </div>
+            </div>
+
             {/* ── 2. محركات الذكاء الاصطناعي (Dual-Engine AI) ── */}
             <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-6 space-y-5">
               <div className="border-b border-gray-100 pb-3">
@@ -217,18 +278,21 @@ export default function SettingsPage() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-3 pt-3 border-t border-gray-100">
-                <input 
-                  type="checkbox" 
-                  id="autoSync"
-                  checked={settings.autoSyncSales}
-                  onChange={(e) => setSettings({...settings, autoSyncSales: e.target.checked})}
-                  className="w-4 h-4 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500"
+              <label className="flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4">
+                <input
+                  type="checkbox"
+                  checked={settings.autoPurgeEnabled}
+                  onChange={(e) => setSettings({ ...settings, autoPurgeEnabled: e.target.checked })}
+                  className="mt-1 h-4 w-4 text-rose-600"
                 />
-                <label htmlFor="autoSync" className="text-sm font-semibold text-gray-700 cursor-pointer">
-                  Enable automated background sales synchronization with Temu Open Platform
-                </label>
-              </div>
+                <span>
+                  <span className="block text-sm font-bold text-rose-900">Allow scheduled live deletion of low-performing Temu listings</span>
+                  <span className="mt-1 block text-xs text-rose-800">
+                    When disabled, the weekly scheduled cleanup is a dry run and deletes nothing. Enable only after reviewing dry-run logs and confirming the thresholds.
+                  </span>
+                </span>
+              </label>
+
             </div>
 
             {/* ── زر الحفظ ── */}

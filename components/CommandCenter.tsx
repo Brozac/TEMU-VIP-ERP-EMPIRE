@@ -5,6 +5,7 @@ import { useState, useRef, useEffect } from 'react';
 interface EngineStatus {
   isInitialized: boolean;
   isPaused: boolean;
+  autoPurgeEnabled: boolean;
   isBusy: boolean;
   currentTask: string | null;
   lastRun: Record<string, string>;
@@ -94,11 +95,11 @@ export default function CommandCenter({ activeStore = 'B' }: { activeStore: stri
       }
       return true;
 
-    } catch (error: any) {
-      if (error.name === 'AbortError') {
+    } catch (error: unknown) {
+      if (error instanceof Error && error.name === 'AbortError') {
         setLogs(prev => [...prev, '\n🛑 [TERMINATED]: Process terminated cleanly by commander.']);
       } else {
-        setLogs(prev => [...prev, `\n❌ [ERROR]: ${error.message}`]);
+        setLogs(prev => [...prev, `\n❌ [ERROR]: ${error instanceof Error ? error.message : String(error)}`]);
       }
       return false;
     } finally {
@@ -202,7 +203,7 @@ export default function CommandCenter({ activeStore = 'B' }: { activeStore: stri
             <div className="text-[11px] text-gray-400 mt-0.5 font-mono">
               {engineStatus?.isBusy 
                 ? `⚡ Running Now: ${engineStatus.currentTask}` 
-                : '🕒 Auto-Schedule: Harvest (30m) • Temu Sync (15m) • Store B/A Pipeline (6h) • Guillotine (Fri 03:00)'}
+                : `🕒 Auto-Schedule: Harvest (30m) • Temu Sync (15m) • Store B/A Pipeline (6h) • Weekly Cleanup: ${engineStatus?.autoPurgeEnabled ? 'LIVE DELETE' : 'DRY RUN'}`}
             </div>
           </div>
         </div>
