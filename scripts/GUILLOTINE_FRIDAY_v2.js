@@ -26,7 +26,7 @@ const storeArg = rawArgs.find(arg => arg.startsWith('--store='));
 const targetStore = storeArg ? storeArg.split('=')[1].toUpperCase() : (process.argv[2] && !process.argv[2].startsWith('--') ? process.argv[2].toUpperCase() : 'B');
 const isExecuteMode = rawArgs.includes('--execute');
 
-const BASE_URL = process.env.TEMU_BASE_URL || 'https://temu.com';
+const BASE_URL = process.env.TEMU_BASE_URL || 'https://openapi-b-global.temu.com/openapi/router';
 const RATE_LIMIT_MS = 400;
 const MAX_RETRIES = 3;
 const SALES_THRESHOLD = Number.parseInt(process.env.SALES_THRESHOLD || '3', 10);
@@ -50,7 +50,7 @@ function getStoreCredentials(storeType = 'B') {
     const store = storeType.toUpperCase();
     const appKey = process.env.TEMU_APP_KEY;
     const appSecret = process.env.TEMU_APP_SECRET;
-    const accessToken = process.env[`TEMU_ACCESS_TOKEN_${store}`] || process.env.TEMU_ACCESS_TOKEN;
+    const accessToken = process.env[`TEMU_ACCESS_TOKEN_${store}`];
     const mallId = process.env[`TEMU_MALL_ID_${store}`];
     return { appKey, appSecret, accessToken, mallId, store };
 }
@@ -89,7 +89,7 @@ function buildRequestPayload(apiType, businessData, creds) {
 }
 
 async function callTemuAPI(apiType, businessData, creds, retryCount = 0) {
-    if (!creds.appKey || !creds.accessToken) {
+    if (!creds.appKey || !creds.appSecret || !creds.accessToken || !creds.mallId) {
         throw new Error(`Temu API credentials not set for Store [${creds.store}].`);
     }
 
@@ -194,7 +194,7 @@ async function runGuillotine() {
         const failedApiSkus = new Set();
 
         // 🛡️ المرحلة الأولى: حذف المنتجات من Temu API خارج أي Transaction
-        if (withTemuId.length > 0 && (!creds.appKey || !creds.appSecret || !creds.accessToken)) {
+        if (withTemuId.length > 0 && (!creds.appKey || !creds.appSecret || !creds.accessToken || !creds.mallId)) {
             logger.error(`Temu credentials are incomplete for Store [${targetStore}]; retaining all ${withTemuId.length} linked products locally.`);
             for (const p of withTemuId) failedApiSkus.add(p.sku);
         }

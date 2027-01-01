@@ -71,7 +71,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Store must be A or B.' }, { status: 400 });
   }
   const store = requestedStore;
-  const accessToken = process.env[`TEMU_ACCESS_TOKEN_${store}`] || process.env.TEMU_ACCESS_TOKEN;
+  const accessToken = process.env[`TEMU_ACCESS_TOKEN_${store}`];
+  const mallId = process.env[`TEMU_MALL_ID_${store}`];
   const configuredLookbackHours = Number.parseInt(process.env.AUTO_HARVEST_HOURS || '24', 10);
   const lookbackHours = Number.isInteger(configuredLookbackHours) &&
       configuredLookbackHours > 0 &&
@@ -79,7 +80,7 @@ export async function POST(request: Request) {
     ? configuredLookbackHours
     : 24;
 
-  if (!APP_KEY || !accessToken || !APP_SECRET) {
+  if (!APP_KEY || !accessToken || !mallId || !APP_SECRET) {
     return NextResponse.json({ error: `Temu credentials for Store ${store} are missing in .env.` }, { status: 500 });
   }
 
@@ -87,13 +88,16 @@ export async function POST(request: Request) {
     // 1️⃣ جلب الطلبيات من تيمو أولاً دون حجز الداتابيز
     const ts = Math.floor(Date.now() / 1000);
     const params: JsonRecord = {
-      type: 'bg.local.order.list.get',
+      type: 'bg.order.list.v2.get',
       app_key: APP_KEY,
       access_token: accessToken,
+      mall_id: String(mallId),
       timestamp: String(ts),
       data_type: 'JSON',
       start_time: String(ts - lookbackHours * 3600),
-      end_time: String(ts)
+      end_time: String(ts),
+      page: '1',
+      page_size: '100'
     };
     params.sign = generateSign(params, APP_SECRET);
 

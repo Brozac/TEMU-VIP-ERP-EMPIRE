@@ -228,10 +228,14 @@ export default function SettingsPage() {
                 <span>
                   <span className="block text-sm font-bold text-emerald-950">Enable automatic JIT purchase-order generation</span>
                   <span className="mt-1 block text-xs text-emerald-800">
-                    The sales harvest creates one internal draft PO for each new, non-cancelled sold item and protects products with open POs from cleanup. This does not place or pay orders on 1688.
+                    The sales harvest creates an internal draft PO only for payment statuses listed in TEMU_JIT_ELIGIBLE_ORDER_STATUSES_A/B. It does not activate Temu JIT, place or pay orders on 1688, or arrange shipping. Leave each store&apos;s status list empty until you confirm its paid status values.
                   </span>
                 </span>
               </label>
+
+              <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs leading-5 text-amber-950">
+                Temu seller-side JIT activation is separate from this ERP purchase-order automation. The publisher and CSV export use virtual JIT listing stock only after <code>TEMU_FULFILLMENT_MODEL=FULLY_MANAGED</code> and the matching per-store <code>TEMU_JIT_LISTING_ENABLED_A/B=true</code> are set after Temu approves that store. Keep Autopilot disabled until the single-store test passes.
+              </p>
             </div>
 
             {/* ── 2. محركات الذكاء الاصطناعي (Dual-Engine AI) ── */}

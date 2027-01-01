@@ -40,8 +40,8 @@ function getStoreCredentials(storeType = 'B') {
   const appKey = process.env.TEMU_APP_KEY;
   const appSecret = process.env.TEMU_APP_SECRET;
 
-  // التوكن و Mall ID المخصصين لكل متجر (مع Fallback في حال وجود توكن عام)
-  const accessToken = process.env[`TEMU_ACCESS_TOKEN_${store}`] || process.env.TEMU_ACCESS_TOKEN;
+  // Each shop must use its own access token and Mall ID.
+  const accessToken = process.env[`TEMU_ACCESS_TOKEN_${store}`];
   const mallId = process.env[`TEMU_MALL_ID_${store}`];
 
   return { appKey, appSecret, accessToken, mallId, store };
@@ -153,8 +153,23 @@ async function publishBatch(storeType = 'B', limit = null) {
   const targetStore = storeType.toUpperCase();
   const creds = getStoreCredentials(targetStore);
 
+  if (process.env.TEMU_FULFILLMENT_MODEL !== 'FULLY_MANAGED') {
+    logger.error('❌ Publishing is blocked unless TEMU_FULFILLMENT_MODEL=FULLY_MANAGED.');
+    return { published: 0, failed: 0, skipped: true };
+  }
+
+  if (process.env[`TEMU_JIT_LISTING_ENABLED_${targetStore}`] !== 'true') {
+    logger.error(`❌ Temu listing is disabled for Store ${targetStore}. Confirm JIT activation and seller eligibility, then set TEMU_JIT_LISTING_ENABLED_${targetStore}=true to publish.`);
+    return { published: 0, failed: 0, skipped: true };
+  }
+
+  const jitListingStock = Number.parseInt(process.env[`TEMU_JIT_LISTING_STOCK_${targetStore}`] || '99', 10);
+  if (!Number.isInteger(jitListingStock) || jitListingStock <= 0) {
+    throw new Error(`TEMU_JIT_LISTING_STOCK_${targetStore} must be a positive whole number.`);
+  }
+
   // تحقق آمن من المفاتيح دون كسر النظام عند الاستيراد
-  if (!creds.appKey || !creds.appSecret || !creds.accessToken) {
+  if (!creds.appKey || !creds.appSecret || !creds.accessToken || !creds.mallId) {
     logger.error(`❌ Credentials incomplete for Store [${targetStore}]. Check TEMU_APP_KEY, TEMU_APP_SECRET, and TEMU_ACCESS_TOKEN_${targetStore}.`);
     return { published: 0, failed: 0, skipped: true };
   }
@@ -240,7 +255,7 @@ async function publishBatch(storeType = 'B', limit = null) {
       var2: '',
       price: sellPrice.toFixed(2),
       marketPrice: realisticMarketPrice,
-      stock: p.stock_quantity || 999,
+      stock: Number(p.stock_quantity) > 0 ? Number(p.stock_quantity) : jitListingStock,
       weight: details.weight || 450,
       length: details.package_length || 15,
       width: details.package_width || 10,
@@ -305,7 +320,10 @@ async function publishBatch(storeType = 'B', limit = null) {
 async function syncStock(storeType = 'B') {
   const targetStore = storeType.toUpperCase();
   const creds = getStoreCredentials(targetStore);
-  if (!creds.appKey || !creds.accessToken) return;
+  if (!creds.appKey || !creds.appSecret || !creds.accessToken || !creds.mallId) {
+    logger.error(`❌ Credentials incomplete for Store [${targetStore}]; stock sync skipped.`);
+    return;
+  }
 
   logger.info(`🔄 Syncing live inventory for Store [${targetStore}]`);
   const result = await pool.query(`

@@ -15,7 +15,7 @@ require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 const logger = require('./utils/logger');
 const { sendTelegramAlert } = require('./utils/telegramAlert');
 
-const BASE_URL = process.env.TEMU_BASE_URL || 'https://temu.com';
+const BASE_URL = process.env.TEMU_BASE_URL || 'https://openapi-b-global.temu.com/openapi/router';
 
 const CONFIG = {
   rateLimitMs: 400,
@@ -37,7 +37,7 @@ function getStoreCredentials(storeType = 'B') {
   const store = storeType.toUpperCase();
   const appKey = process.env.TEMU_APP_KEY;
   const appSecret = process.env.TEMU_APP_SECRET;
-  const accessToken = process.env[`TEMU_ACCESS_TOKEN_${store}`] || process.env.TEMU_ACCESS_TOKEN;
+  const accessToken = process.env[`TEMU_ACCESS_TOKEN_${store}`];
   const mallId = process.env[`TEMU_MALL_ID_${store}`];
 
   const multiplier = store === 'B' 
@@ -154,14 +154,25 @@ async function harvest() {
   const HARVEST_HOURS = hoursArg ? parseInt(hoursArg.split('=')[1], 10) : CONFIG.defaultHours;
   
   const storeArg = process.argv.find(a => a.startsWith('--store='));
-  const TARGET_STORE = storeArg ? storeArg.split('=').toUpperCase() : (process.env.STORE_TYPE || 'B');
+  const TARGET_STORE = storeArg ? storeArg.split('=')[1].toUpperCase() : (process.env.STORE_TYPE || 'B');
+  if (!['A', 'B'].includes(TARGET_STORE)) {
+    logger.error(`❌ Invalid store [${TARGET_STORE}]. Use --store=A or --store=B.`);
+    process.exit(1);
+  }
 
   const creds = getStoreCredentials(TARGET_STORE);
 
-  if (!creds.appKey || !creds.appSecret || !creds.accessToken) {
+  if (!creds.appKey || !creds.appSecret || !creds.accessToken || !creds.mallId) {
     logger.error(`❌ Cannot harvest. Incomplete credentials for Store [${TARGET_STORE}].`);
     process.exit(1);
   }
+
+  const eligiblePaymentStatuses = new Set(
+    (process.env[`TEMU_JIT_ELIGIBLE_ORDER_STATUSES_${TARGET_STORE}`] || '')
+      .split(',')
+      .map(status => status.trim().toUpperCase())
+      .filter(Boolean)
+  );
 
   logger.info('══════════════════════════════════════════════════');
   logger.info(`  💰 NIGHT HARVEST v3.5 (JIT MODE) — STORE [${TARGET_STORE}]`);
@@ -214,6 +225,10 @@ async function harvest() {
         }
 
         const orderStatus = order.order_status || order.status || 'Completed';
+        const paymentStatus = String(
+          detail.pay_status || detail.payment_status ||
+          order.pay_status || order.payment_status || ''
+        ).trim().toUpperCase();
         const orderDate = parseTemuDate(order.create_time || order.created_at || order.order_time);
 
         const totalSkuValue = skuList.reduce((sum, s) => {
@@ -243,6 +258,7 @@ async function harvest() {
             actualSellingPrice,
             skuPrice,
             orderStatus,
+            paymentStatus,
             orderDate,
             storeType: TARGET_STORE
           });
@@ -266,8 +282,8 @@ async function harvest() {
 
       for (const item of salesRecords) {
         const prodRes = await client.query(
-          'SELECT title, selling_price, store_type, product_details FROM products WHERE sku = $1',
-          [item.skuSn]
+          'SELECT title, selling_price, store_type, product_details FROM products WHERE sku = $1 AND store_type = $2',
+          [item.skuSn, item.storeType]
         );
 
         let referencePrice = item.skuPrice;
@@ -338,7 +354,8 @@ async function harvest() {
         ]);
 
         // ⚡ محرك JIT: توليد أمر شراء فوري تلقائي لأي طلبية جديدة غير ملغاة
-        if (process.env.AUTO_JIT_ENABLED !== 'false' && !isCancelledOrRefunded && prodRes.rows.length > 0) {
+        const paymentConfirmed = eligiblePaymentStatuses.has(item.paymentStatus);
+        if (process.env.AUTO_JIT_ENABLED !== 'false' && paymentConfirmed && !isCancelledOrRefunded && prodRes.rows.length > 0) {
           const cleanOrderSuffix = item.orderId.slice(-8);
           const jitPoNumber = `JIT-${actualStore}-${cleanOrderSuffix}-${item.skuSn}`.substring(0, 48);
 
@@ -346,7 +363,7 @@ async function harvest() {
             INSERT INTO purchase_orders (
               po_number, sku, supplier_name, quantity, unit_cost, total_cost, status, order_date
             )
-            VALUES ($1, $2, $3, $4, $5, $6, 'JIT - Buy Now (1688)', CURRENT_DATE)
+            VALUES ($1, $2, $3, $4, $5, $6, 'JIT_DRAFT', CURRENT_DATE)
             ON CONFLICT (po_number) DO NOTHING
             RETURNING po_number
           `, [

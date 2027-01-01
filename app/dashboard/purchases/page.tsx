@@ -33,6 +33,9 @@ export default async function PurchasesPage() {
   // 🎨 دالة تلوين الحالات وفق بروتوكول الصين (QC & Sourcing)
   const getStatusBadge = (status: string = '') => {
     const s = status.toLowerCase();
+    if (s.includes('draft') || s.includes('jit - buy now')) {
+      return 'bg-amber-100 text-amber-900 border-amber-300';
+    }
     if (s.includes('received') || s.includes('available')) {
       return 'bg-emerald-100 text-emerald-800 border-emerald-200';
     }

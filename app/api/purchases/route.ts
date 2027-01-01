@@ -4,7 +4,7 @@ import pool from '@/lib/db';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const statuses = new Set(['ORDERED', 'INSPECTION', 'SHIPPED', 'RECEIVED', 'CANCELLED']);
+const statuses = new Set(['JIT_DRAFT', 'JIT - BUY NOW (1688)', 'ORDERED', 'INSPECTION', 'SHIPPED', 'RECEIVED', 'CANCELLED']);
 
 export async function GET() {
   try {

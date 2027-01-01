@@ -19,6 +19,9 @@ const rawArgs = process.argv.slice(2);
 
 const storeArg = rawArgs.find(arg => arg.startsWith('--store='));
 const targetStore = storeArg ? storeArg.split('=')[1].toUpperCase() : (process.env.STORE_TYPE || 'B');
+if (!['A', 'B'].includes(targetStore)) {
+  throw new Error(`Invalid store [${targetStore}]. Use --store=A or --store=B.`);
+}
 
 const manualScoutUrl = rawArgs.find(arg => arg.startsWith('http'));
 const isHeadless = rawArgs.includes('--headless');
@@ -144,7 +147,8 @@ async function masterRun() {
     await sleep(2000);
 
     const storeToken = targetStore === 'A' ? process.env.TEMU_ACCESS_TOKEN_A : process.env.TEMU_ACCESS_TOKEN_B;
-    const hasApiCreds = process.env.TEMU_APP_KEY && process.env.TEMU_APP_SECRET && (storeToken || process.env.TEMU_ACCESS_TOKEN);
+    const storeMallId = targetStore === 'A' ? process.env.TEMU_MALL_ID_A : process.env.TEMU_MALL_ID_B;
+    const hasApiCreds = process.env.TEMU_APP_KEY && process.env.TEMU_APP_SECRET && storeToken && storeMallId;
     const rawExportPath = path.join(__dirname, `../data/temu_raw_export_${targetStore}.csv`);
     const hasCsv = fs.existsSync(rawExportPath);
 
@@ -161,7 +165,7 @@ async function masterRun() {
     }
     await sleep(2000);
 
-    logger.info(`📦 Generating Temu Batch CSV for Store ${targetStore}`);
+    logger.info(`📦 Generating ERP catalog CSV for Store ${targetStore}`);
     await runScript('export_v2.js', [targetStore]);
     await sleep(2000);
 
@@ -169,11 +173,14 @@ async function masterRun() {
     await runScript('clean_empty_descriptions.js', [targetStore]);
     await sleep(2000);
 
-    if (hasApiCreds) {
-      logger.info(`🚀 Publishing verified products directly to Temu Store ${targetStore}`);
+    const sellerJitEnabled =
+      process.env.TEMU_FULFILLMENT_MODEL === 'FULLY_MANAGED' &&
+      process.env[`TEMU_JIT_LISTING_ENABLED_${targetStore}`] === 'true';
+    if (hasApiCreds && sellerJitEnabled) {
+      logger.info(`🚀 Publishing reviewed products to Temu Store ${targetStore}`);
       await runScript('temuApiPublisher.js', ['publish', targetStore]);
     } else {
-      logger.warn(`⚠️ No API Keys found. Products prepared in: data/export_${targetStore}_CLEANED.csv for manual upload.`);
+      logger.warn(`⚠️ Direct publishing is disabled or store API credentials are incomplete. Review the generated CSV and map it to Temu's current seller upload template.`);
     }
 
     if (isGuillotine) {

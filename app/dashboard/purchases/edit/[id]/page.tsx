@@ -127,6 +127,10 @@ export default function EditPOPage({ params }: { params: Promise<{ id: string }>
                     onChange={(e) => setStatus(e.target.value)}
                     className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none bg-white font-semibold text-gray-800 text-sm transition-all"
                   >
+                    {poData?.status === 'JIT - Buy Now (1688)' && (
+                      <option value="JIT - Buy Now (1688)">⏳ Legacy JIT draft (Awaiting manual supplier purchase)</option>
+                    )}
+                    <option value="JIT_DRAFT">⏳ JIT DRAFT (Awaiting manual supplier purchase)</option>
                     <option value="ORDERED">🛒 ORDERED (Purchased from 1688 Factory)</option>
                     <option value="INSPECTION">🔍 INSPECTION (Under Quality Check in China - 实力商家)</option>
                     <option value="SHIPPED">🚢 SHIPPED (In Transit to Warehouse)</option>

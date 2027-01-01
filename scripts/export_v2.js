@@ -1,7 +1,7 @@
 /**
  * 👑 TEMU VIP EMPIRE — EXPORT V2.5 (Batch CSV Generator)
  * 
- * Role: Exports verified products from PostgreSQL to Temu Batch CSV.
+ * Role: Exports reviewed ERP product data to CSV for mapping to Temu's current seller template.
  * Features:
  *   - Auto-creates data/ folder if missing
  *   - Dynamic Store handling (Store A Radar vs Store B VIP)
@@ -34,10 +34,11 @@ const pool = new Pool({
 // هروب الحقول وحمايتها داخل CSV (RFC-4180 Compliant)
 function escapeCSV(text) {
     if (text === null || text === undefined || text === '') return '""';
-    const cleanStr = String(text)
+    const raw = String(text)
         .replace(/(\r\n|\n|\r)/gm, ' ') // استبدال فواصل الأسطر بمسافة لتجنب كسر الصفوف
-        .replace(/"/g, '""')            // حماية علامات التنصيص
         .trim();
+    const cleanStr = (/^[\s]*[=+\-@]/.test(raw) ? `'${raw}` : raw)
+        .replace(/"/g, '""');           // حماية علامات التنصيص
     return `"${cleanStr}"`;
 }
 
@@ -66,11 +67,18 @@ async function generateTemuBatchCSV() {
         const { rows: products } = await client.query(query, [targetStore]);
 
         if (products.length === 0) {
-            logger.warn(`⚠️ No active products found for Store [${targetStore}].`);
+            logger.warn(`⚠️ No active ERP products found for Store [${targetStore}].`);
             return;
         }
 
         logger.info(`🔍 Processing ${products.length} products for export...`);
+        const jitListingEnabled =
+              process.env.TEMU_FULFILLMENT_MODEL === 'FULLY_MANAGED' &&
+              process.env[`TEMU_JIT_LISTING_ENABLED_${targetStore}`] === 'true';
+        const jitListingStock = parseInt(process.env[`TEMU_JIT_LISTING_STOCK_${targetStore}`] || '99', 10);
+        if (jitListingEnabled && (!Number.isInteger(jitListingStock) || jitListingStock <= 0)) {
+              throw new Error(`TEMU_JIT_LISTING_STOCK_${targetStore} must be a positive whole number.`);
+        }
 
         const spuMap = new Map();
         let skippedDefects = 0;
@@ -140,10 +148,12 @@ async function generateTemuBatchCSV() {
             
             if (vars.length > 0) {
                 vars.forEach((v, index) => {
+                    const variantStock = Number(v.stock);
+                    const physicalStock = variantStock > 0 ? variantStock : Number(p.stock_quantity);
                     spu.variants.push({
                         sku: `${p.sku}-${index + 1}`,
                         price: parseFloat(v.priceUSD || p.selling_price).toFixed(2),
-                        stock: parseInt(v.stock || 999, 10),
+                        stock: physicalStock > 0 ? physicalStock : (jitListingEnabled ? jitListingStock : 0),
                         var1: v.name || 'Standard Edition'
                     });
                 });
@@ -151,7 +161,7 @@ async function generateTemuBatchCSV() {
                 spu.variants.push({
                     sku: p.sku,
                     price: parseFloat(p.selling_price).toFixed(2),
-                    stock: parseInt(p.stock_quantity || 999, 10),
+                    stock: Number(p.stock_quantity) > 0 ? Number(p.stock_quantity) : (jitListingEnabled ? jitListingStock : 0),
                     var1: 'Standard Edition'
                 });
             }
@@ -194,7 +204,7 @@ async function generateTemuBatchCSV() {
         fs.writeFileSync(exportPath, csvLines.join('\r\n'), 'utf8');
 
         logger.info('══════════════════════════════════════════════════');
-        logger.info(`  ✅ CSV GENERATION COMPLETE`);
+        logger.info(`  ✅ ERP CATALOG CSV GENERATION COMPLETE`);
         logger.info(`  🎯 SPU Groups:    ${spuMap.size}`);
         logger.info(`  📊 Total Rows:    ${totalRows}`);
         logger.info(`  🛡️ Dropped Junk:  ${skippedDefects}`);

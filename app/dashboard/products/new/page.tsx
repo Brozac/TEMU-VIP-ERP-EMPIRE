@@ -90,7 +90,7 @@ export default function AddProductPage() {
           <span>←</span> Back to Inventory
         </Link>
         <h1 className="text-3xl font-extrabold text-gray-800 tracking-tight">Add New Product (Zero-Defect)</h1>
-        <p className="text-sm text-gray-500 mt-1">Manually create a compliant listing ready for Temu & 1688 synchronization.</p>
+        <p className="text-sm text-gray-500 mt-1">Create an ERP product draft for review before any Temu or 1688 synchronization.</p>
       </div>
 
       <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-8 max-w-4xl mx-auto">

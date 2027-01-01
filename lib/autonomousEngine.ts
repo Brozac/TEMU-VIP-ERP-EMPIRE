@@ -46,7 +46,7 @@ function hasTemuCredentials(store: 'A' | 'B') {
   return Boolean(
     process.env.TEMU_APP_KEY &&
     process.env.TEMU_APP_SECRET &&
-    (process.env[`TEMU_ACCESS_TOKEN_${store}`] || process.env.TEMU_ACCESS_TOKEN) &&
+    process.env[`TEMU_ACCESS_TOKEN_${store}`] &&
     process.env[`TEMU_MALL_ID_${store}`]
   );
 }

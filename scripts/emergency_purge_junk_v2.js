@@ -50,7 +50,7 @@ function getStoreCredentials(storeType = 'B') {
     const store = storeType.toUpperCase();
     const appKey = process.env.TEMU_APP_KEY;
     const appSecret = process.env.TEMU_APP_SECRET;
-    const accessToken = process.env[`TEMU_ACCESS_TOKEN_${store}`] || process.env.TEMU_ACCESS_TOKEN;
+    const accessToken = process.env[`TEMU_ACCESS_TOKEN_${store}`];
     const mallId = process.env[`TEMU_MALL_ID_${store}`];
     return { appKey, appSecret, accessToken, mallId, store };
 }
@@ -89,7 +89,7 @@ function buildPayload(apiType, data, creds) {
 }
 
 async function callAPI(apiType, data, creds, retry = 0) {
-    if (!creds.appKey || !creds.accessToken) {
+    if (!creds.appKey || !creds.appSecret || !creds.accessToken || !creds.mallId) {
         throw new Error(`Temu API credentials not configured for Store [${creds.store}]`);
     }
     try {

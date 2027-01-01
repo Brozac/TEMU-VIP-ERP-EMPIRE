@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
 export default async function ProductsPage() {
-  let products: any[] = [];
+  let products: Awaited<ReturnType<typeof getProductsList>> = [];
 
   try {
     // جلب المنتجات المجهزة من PostgreSQL (خادم سريع ومحمي)
@@ -32,14 +32,22 @@ export default async function ProductsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          {/* 📥 زر تحميل الـ Batch CSV المعتمد لـ Temu */}
+          {/* Export current ERP catalog for mapping to Temu's active seller template. */}
           <a 
             href="/api/export-temu?store=B" 
             download
             className="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-xl font-bold transition-all shadow-sm hover:shadow flex items-center gap-2 text-sm"
-            title="Download Cleaned CSV ready for Temu Upload"
+            title="Download an ERP catalog CSV for review and mapping to Temu's current official template"
           >
-            <span>📥</span> Export Temu Batch (VIP)
+            <span>📥</span> Export Store B CSV (VIP)
+          </a>
+          <a
+            href="/api/export-temu?store=A"
+            download
+            className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-xl font-bold transition-all shadow-sm hover:shadow flex items-center gap-2 text-sm"
+            title="Download an ERP catalog CSV for review and mapping to Temu's current official template"
+          >
+            <span>📥</span> Export Store A CSV (Radar)
           </a>
 
           {/* ➕ زر إضافة منتج يدوي */}

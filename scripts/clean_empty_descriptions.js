@@ -1,7 +1,7 @@
 /**
  * 👑 TEMU VIP EMPIRE — CSV Customs Inspector v3.0 (Zero-Defect Edition)
  * 
- * Role: Strict Quality Control on Temu Batch CSV files.
+ * Role: Quality checks for ERP catalog CSV exports before seller-template mapping.
  * Checks: 
  *   - Multiline description integrity
  *   - Zero Chinese characters (Anti-Chinese text leakage)
@@ -182,11 +182,11 @@ function inspectAndCleanCsv() {
 
     logger.info('══════════════════════════════════════════════════');
     logger.info(`  ✅ CUSTOMS VERIFICATION COMPLETE`);
-    logger.info(`  📦 Approved & Ready:  ${keptCount} items`);
+    logger.info(`  📦 ERP rows passing local checks: ${keptCount}`);
     logger.info(`  🗑️ Empty Desc:       ${removedEmptyDesc} dropped`);
     logger.info(`  🇨🇳 Chinese Text:      ${removedChineseLeak} dropped`);
     logger.info(`  ✂️ Titles Trimmed:    ${removedTitleOverlimit} auto-fixed`);
-    logger.info(`  💾 Production File:   ${path.basename(cleanedOutputName)}`);
+    logger.info(`  💾 Reviewed ERP export: ${path.basename(cleanedOutputName)}`);
     logger.info('══════════════════════════════════════════════════\n');
 
     if (keptCount === 0) {
