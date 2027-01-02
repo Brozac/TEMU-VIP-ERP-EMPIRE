@@ -290,6 +290,10 @@ async function harvest() {
         logger.error(`Order ${orderId} processing error:`, { error: err.message });
       }
     }
+    // تظهر في السجل حتى تعرف ما تكتبه في TEMU_JIT_ELIGIBLE_ORDER_STATUSES
+    const seenStatuses = [...new Set(salesRecords.map(r => r.paymentStatus || '(EMPTY)'))];
+    logger.info(`💳 Payment statuses returned by Temu for Store [${TARGET_STORE}]: ${seenStatuses.join(', ')}`);
+
     // 🛡️ المرحلة الثانية: حقن المبيعات وتوليد أوامر الشراء الفورية (JIT Auto-PO)
     const client = await pool.connect();
 
