@@ -148,6 +148,29 @@ async function fetchAllOrders(startTime, endTime, creds) {
   return allOrders;
 }
 
+// مطابقة SKU الطلبية مع المنتج: تطابق تام أولاً، ثم بعد حذف لاحقة المتغير
+// التي تضيفها ملفات CSV (-V2 أو -2 أو -01)
+async function findProduct(client, skuSn, storeType) {
+  const sql = 'SELECT sku, title, selling_price, store_type, product_details, variants FROM products WHERE sku = $1 AND store_type = $2';
+  const exact = await client.query(sql, [String(skuSn), storeType]);
+  if (exact.rows.length) return { product: exact.rows[0], variantName: null };
+
+  const match = String(skuSn).match(/^(.+)-V?(\d{1,3})$/);
+  if (!match) return { product: null, variantName: null };
+  const base = await client.query(sql, [match[1], storeType]);
+  if (!base.rows.length) return { product: null, variantName: null };
+
+  const product = base.rows[0];
+  let variants = product.variants;
+  try {
+    if (typeof variants === 'string') variants = JSON.parse(variants);
+  } catch {
+    variants = null;
+  }
+  const variant = Array.isArray(variants) ? variants[Number(match[2]) - 1] : null;
+  return { product, variantName: variant?.name || null };
+}
+
 // ─── 5. المحرك المالي الرئيسي + محرك أوامر الشراء JIT ───
 async function harvest() {
   const hoursArg = process.argv.find(a => a.startsWith('--hours='));
@@ -276,23 +299,20 @@ async function harvest() {
     let totalFees = 0;
     let totalSynced = 0;
     const newJitAlerts = [];
+    const cancelAlerts = [];
 
     try {
       await client.query('BEGIN');
 
       for (const item of salesRecords) {
-        const prodRes = await client.query(
-          'SELECT title, selling_price, store_type, product_details FROM products WHERE sku = $1 AND store_type = $2',
-          [item.skuSn, item.storeType]
-        );
+        const { product: prod, variantName } = await findProduct(client, item.skuSn, item.storeType);
 
         let referencePrice = item.skuPrice;
         let actualStore = item.storeType;
         let source1688Url = 'Check Dashboard';
         let supplierName = '1688 JIT Supplier';
 
-        if (prodRes.rows.length > 0) {
-          const prod = prodRes.rows[0];
+        if (prod) {
           referencePrice = parseFloat(prod.selling_price) || item.skuPrice;
           actualStore = prod.store_type || item.storeType;
 
@@ -353,36 +373,63 @@ async function harvest() {
           actualStore
         ]);
 
-        // ⚡ محرك JIT: توليد أمر شراء فوري تلقائي لأي طلبية جديدة غير ملغاة
+        // طلبية أُلغيت بعد إنشاء أمر الشراء: نوقفه حتى لا يُشترى أو نُنبّه إن كان قد أُرسل
+        if (isCancelledOrRefunded) {
+          const cancelled = await client.query(`
+            UPDATE purchase_orders SET status = 'CANCELLED', updated_at = NOW()
+            WHERE order_id = $1 AND order_sku = $2 AND stock_received = false
+              AND status IN ('JIT_DRAFT', 'ORDERED')
+            RETURNING po_number, ordered_at
+          `, [item.orderId, String(item.skuSn)]);
+          for (const row of cancelled.rows) {
+            if (row.ordered_at) cancelAlerts.push(`${row.po_number} (Temu ${item.orderId})`);
+          }
+        }
+
+        // ⚡ محرك JIT: أمر شراء لكل طلبية مدفوعة غير ملغاة، حتى لو لم يُعرف المنتج
         const paymentConfirmed = eligiblePaymentStatuses.has(item.paymentStatus);
-        if (process.env.AUTO_JIT_ENABLED !== 'false' && paymentConfirmed && !isCancelledOrRefunded && prodRes.rows.length > 0) {
+        if (process.env.AUTO_JIT_ENABLED !== 'false' && paymentConfirmed && !isCancelledOrRefunded) {
           const cleanOrderSuffix = item.orderId.slice(-8);
           const jitPoNumber = `JIT-${actualStore}-${cleanOrderSuffix}-${item.skuSn}`.substring(0, 48);
 
           const poInsertRes = await client.query(`
             INSERT INTO purchase_orders (
-              po_number, sku, supplier_name, quantity, unit_cost, total_cost, status, order_date
+              po_number, sku, supplier_name, quantity, unit_cost, total_cost, status, order_date,
+              order_id, order_sku, variant_name, store_type, ordered_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, 'JIT_DRAFT', CURRENT_DATE)
-            ON CONFLICT (po_number) DO NOTHING
-            RETURNING po_number
+            VALUES ($1, $2, $3, $4, $5, $6, 'JIT_DRAFT', CURRENT_DATE, $7, $8, $9, $10, $11)
+            ON CONFLICT (po_number) DO UPDATE
+              SET sku = COALESCE(purchase_orders.sku, EXCLUDED.sku),
+                  order_id = COALESCE(purchase_orders.order_id, EXCLUDED.order_id),
+                  order_sku = COALESCE(purchase_orders.order_sku, EXCLUDED.order_sku),
+                  variant_name = COALESCE(purchase_orders.variant_name, EXCLUDED.variant_name),
+                  store_type = COALESCE(purchase_orders.store_type, EXCLUDED.store_type),
+                  ordered_at = COALESCE(purchase_orders.ordered_at, EXCLUDED.ordered_at)
+            RETURNING (xmax = 0) AS inserted
           `, [
             jitPoNumber,
-            item.skuSn,
+            prod ? prod.sku : null,
             supplierName,
             item.quantity,
             unitCost.toFixed(2),
-            skuCogs.toFixed(2)
+            skuCogs.toFixed(2),
+            item.orderId,
+            String(item.skuSn),
+            variantName,
+            actualStore,
+            item.orderDate
           ]);
 
-          if (poInsertRes.rows.length > 0) {
+          if (poInsertRes.rows[0]?.inserted) {
             const unitCostRmb = (unitCost * rmbRate).toFixed(1);
             newJitAlerts.push(
               `📦 *PO:* \`${jitPoNumber}\` | *Store ${actualStore}*\n` +
               `• *SKU:* \`${item.skuSn}\` (الكمية: *${item.quantity}*)\n` +
-              `• *التكلفة المستهدفة:* $${unitCost.toFixed(2)} (~¥${unitCostRmb} RMB)\n` +
-              `• *الربح الصافي المتوقع:* +$${netProfit.toFixed(2)}\n` +
-              `• *رابط 1688:* ${source1688Url}`
+              (prod
+                ? `• *التكلفة المستهدفة:* $${unitCost.toFixed(2)} (~¥${unitCostRmb} RMB)\n` +
+                  `• *الربح الصافي المتوقع:* +$${netProfit.toFixed(2)}\n` +
+                  `• *رابط 1688:* ${source1688Url}`
+                : `• ⚠️ *منتج غير معروف في الكتالوج — راجعه يدوياً*`)
             );
           }
         }
@@ -408,6 +455,12 @@ async function harvest() {
       await sendTelegramAlert(
         `🚨 *طلبية JIT جديدة — مطلوب الشراء الفوري من 1688!*\n\n` +
         newJitAlerts.join('\n\n────────────────────\n\n')
+      );
+    }
+
+    if (cancelAlerts.length > 0) {
+      await sendTelegramAlert(
+        `⛔ *طلبيات ملغاة بعد إرسالها للمورّد — أوقف شراءها:*\n\n\`${cancelAlerts.join('\n')}\``
       );
     }
 

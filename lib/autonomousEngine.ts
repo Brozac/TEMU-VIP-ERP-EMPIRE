@@ -191,7 +191,11 @@ export function startAutonomousEngine() {
   });
 
   // 1. كل 30 دقيقة: الحصاد للمتجرين B و A ومزامنة الطلبيات
-  cron.schedule('*/30 * * * *', async () => {
+  // كل 10 دقائق لتصل الطلبيات للمورّد بسرعة؛ لا نكدّس دورة فوق دورة لم تنتهِ
+  let harvestRunning = false;
+  cron.schedule('*/10 * * * *', async () => {
+    if (harvestRunning) return;
+    harvestRunning = true;
     try {
       const autoJitEnabled = process.env.AUTO_JIT_ENABLED !== 'false';
       const autoSyncSalesEnabled = process.env.AUTO_SYNC_SALES !== 'false';
@@ -218,6 +222,8 @@ export function startAutonomousEngine() {
     } catch (error) {
       appendLog(`❌ [SCHEDULE FAILED] Sales harvest: ${(error as Error).message}`);
       await sendAutomationAlert('Scheduled sales harvest failed. Check autonomous.log.');
+    } finally {
+      harvestRunning = false;
     }
   });
 
