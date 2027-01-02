@@ -20,7 +20,7 @@ export async function GET(request: Request) {
       const supplier = Number(params.get('supplier')) || null;
       const header = ['PO', 'Temu Order 订单号', 'Store', 'Supplier 供应商', 'Product 产品', 'Variant 规格', 'Qty 数量', '1688 Link', 'Image'];
       const lines = drafts
-        .filter((row) => row.sku && (!supplier || row.supplier_id === supplier))
+        .filter((row) => row.sku && row.supplier_status !== 'blocked' && (!supplier || row.supplier_id === supplier))
         .map((row) =>
           [row.id, row.order_id, row.store_type, row.supplier_name, row.title, row.variant_name, row.quantity, row.source_url, row.image_url]
             .map(csvCell)

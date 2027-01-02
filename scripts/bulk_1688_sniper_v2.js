@@ -278,6 +278,16 @@ async function processUrl(url, { autoSupplier = true } = {}) {
     const costInUSD = priceRMB / CONFIG.exchangeRate;
     const sellingPriceUSD = Number((costInUSD * CONFIG.multiplier).toFixed(2));
     
+    // مورّد محظور: لا ندخل منتجاته للكتالوج
+    const seller = extractSeller(itemData);
+    if (seller) {
+      const blocked = await pool.query(
+        `SELECT 1 FROM suppliers WHERE status = 'blocked' AND (source_key = $1 OR name = $2)`,
+        [seller.key, seller.name]
+      );
+      if (blocked.rows.length) return { status: 'rejected', error: 'Supplier is blocked' };
+    }
+
     const generatedSKU = resolveSku(productId);
     const spuId = `SPU-${generatedSKU}`;
     const imageUrl = extractString(itemData?.pic_url) || 

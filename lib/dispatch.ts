@@ -17,6 +17,7 @@ export interface DispatchRow {
   supplier_id: number | null;
   supplier_name: string | null;
   supplier_telegram: boolean;
+  supplier_status: 'pending' | 'trusted' | 'blocked' | null;
 }
 
 // المورّد المعروض: للمسودات من المنتج (حتى يسري تغيير الربط)، وللمُرسلة من سجل الأمر
@@ -28,7 +29,7 @@ export const SELECT = `
          COALESCE(po.ordered_at, po.order_date::timestamptz) AS ordered_at, po.sent_at,
          s.id AS supplier_id,
          CASE WHEN po.status = 'JIT_DRAFT' THEN s.name ELSE po.supplier_name END AS supplier_name,
-         COALESCE(s.telegram_chat_id, '') <> '' AS supplier_telegram
+         COALESCE(s.telegram_chat_id, '') <> '' AS supplier_telegram, s.status AS supplier_status
   FROM purchase_orders po
   LEFT JOIN products p ON p.sku = po.sku
   LEFT JOIN suppliers s ON s.id = p.supplier_id`;
@@ -38,6 +39,11 @@ export const NOT_CANCELLED = `NOT EXISTS (
   SELECT 1 FROM temu_sales t
   WHERE t.order_id = po.order_id AND t.sku = po.order_sku
     AND (LOWER(t.order_status) LIKE '%cancel%' OR LOWER(t.order_status) LIKE '%refund%'))`;
+
+// مورّد محظور لا تصله طلبية بأي طريقة
+const NOT_BLOCKED = `NOT EXISTS (
+  SELECT 1 FROM products bp JOIN suppliers bs ON bs.id = bp.supplier_id
+  WHERE bp.sku = po.sku AND bs.status = 'blocked')`;
 
 export async function loadDrafts() {
   const result = await pool.query<DispatchRow>(
@@ -50,7 +56,7 @@ export async function loadDrafts() {
 async function claim(ids: string[]) {
   const claimed = await pool.query<{ id: string }>(
     `UPDATE purchase_orders po SET status = 'ORDERED', updated_at = NOW()
-     WHERE po.po_number = ANY($1) AND po.status = 'JIT_DRAFT' AND po.sku IS NOT NULL AND ${NOT_CANCELLED}
+     WHERE po.po_number = ANY($1) AND po.status = 'JIT_DRAFT' AND po.sku IS NOT NULL AND ${NOT_CANCELLED} AND ${NOT_BLOCKED}
      RETURNING po.po_number AS id`,
     [ids]
   );
@@ -171,7 +177,7 @@ export async function autoDispatch() {
     `SELECT po.po_number AS id FROM purchase_orders po
      JOIN products p ON p.sku = po.sku
      JOIN suppliers s ON s.id = p.supplier_id
-     WHERE po.status = 'JIT_DRAFT' AND s.auto_send AND COALESCE(s.telegram_chat_id, '') <> ''
+     WHERE po.status = 'JIT_DRAFT' AND s.status = 'trusted' AND s.auto_send AND COALESCE(s.telegram_chat_id, '') <> ''
        AND po.ordered_at >= s.auto_since
        AND (s.failed_at IS NULL OR s.failed_at < NOW() - INTERVAL '10 minutes')
        AND ${NOT_CANCELLED}`

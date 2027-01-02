@@ -19,6 +19,7 @@ interface Row {
   supplier_id: number | null;
   supplier_name: string | null;
   supplier_telegram: boolean;
+  supplier_status: 'pending' | 'trusted' | 'blocked' | null;
 }
 
 interface Data {
@@ -65,6 +66,8 @@ function OrderTable({ rows, sent }: { rows: Row[]; sent?: boolean }) {
               </td>
               <td className="px-3 py-3 font-semibold">
                 {row.supplier_name ?? <a href="/dashboard/suppliers" className="text-amber-600 underline">بلا مورّد</a>}
+                {!sent && row.supplier_status === 'pending' && <div className="text-xs text-amber-600">⏳ غير موثّق بعد</div>}
+                {!sent && row.supplier_status === 'blocked' && <div className="text-xs text-rose-600">⛔ محظور</div>}
               </td>
               <td className="px-3 py-3 text-lg font-black">{row.quantity}</td>
               <td className="px-3 py-3 font-bold">{row.store_type ?? '-'}</td>
@@ -114,7 +117,7 @@ export default function DispatchPage() {
 
   const [supplier, setSupplier] = useState(0);
   const drafts = data?.drafts.filter((row) => !supplier || row.supplier_id === supplier) ?? [];
-  const ready = drafts.filter((row) => row.sku);
+  const ready = drafts.filter((row) => row.sku && row.supplier_status !== 'blocked');
   const sendable = ready.filter((row) => row.supplier_telegram);
 
   const post = async (action: 'send' | 'mark', ids: string[]) => {

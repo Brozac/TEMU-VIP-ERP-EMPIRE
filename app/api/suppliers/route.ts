@@ -11,7 +11,8 @@ function parseSupplier(body: Record<string, unknown> | null) {
   const chatId = typeof body?.chatId === 'string' ? body.chatId.trim() : '';
   if (!name || name.length > 120) return { error: 'اكتب اسم المورّد.' };
   if (chatId && !/^-?\d{3,20}$/.test(chatId)) return { error: 'رقم محادثة Telegram أرقام فقط (قد يبدأ بـ -).' };
-  return { name, chatId: chatId || null, autoSend: body?.autoSend !== false };
+  const status = ['pending', 'trusted', 'blocked'].includes(body?.status as string) ? (body?.status as string) : 'pending';
+  return { name, chatId: chatId || null, autoSend: body?.autoSend !== false, status };
 }
 
 async function guard(work: () => Promise<Response>) {
@@ -29,7 +30,8 @@ export async function GET() {
   return guard(async () => {
     const suppliers = await pool.query(
       `SELECT s.id, s.name, s.telegram_chat_id AS "chatId", s.auto_send AS "autoSend", s.last_error AS "lastError",
-              COUNT(p.sku)::int AS products
+              s.status, COUNT(p.sku)::int AS products,
+              MIN(p.product_details->>'source_url') AS "sampleUrl"
        FROM suppliers s LEFT JOIN products p ON p.supplier_id = s.id
        GROUP BY s.id ORDER BY s.name`
     );
@@ -47,8 +49,8 @@ export async function POST(request: Request) {
   const data = parseSupplier(body);
   if ('error' in data) return bad(data.error!);
   return guard(async () => {
-    await pool.query('INSERT INTO suppliers (name, telegram_chat_id, auto_send) VALUES ($1, $2, $3)', [
-      data.name, data.chatId, data.autoSend,
+    await pool.query('INSERT INTO suppliers (name, telegram_chat_id, auto_send, status) VALUES ($1, $2, $3, $4)', [
+      data.name, data.chatId, data.autoSend, data.status,
     ]);
     return NextResponse.json({ success: true }, { status: 201 });
   });
@@ -64,10 +66,12 @@ export async function PUT(request: Request) {
     // إعادة تفعيل التلقائي تبدأ من الآن، وتعديل البيانات يمسح آخر خطأ
     await pool.query(
       `UPDATE suppliers SET name = $2, telegram_chat_id = $3,
-         auto_since = CASE WHEN $4 AND (NOT auto_send OR telegram_chat_id IS NULL) THEN NOW() ELSE auto_since END,
+         auto_since = CASE WHEN $4 AND (NOT auto_send OR telegram_chat_id IS NULL) THEN NOW()
+                           WHEN $5 = 'trusted' AND status <> 'trusted' THEN NOW() ELSE auto_since END,
+         status = $5,
          auto_send = $4, last_error = NULL, failed_at = NULL
        WHERE id = $1`,
-      [id, data.name, data.chatId, data.autoSend]
+      [id, data.name, data.chatId, data.autoSend, data.status]
     );
     return NextResponse.json({ success: true });
   });
