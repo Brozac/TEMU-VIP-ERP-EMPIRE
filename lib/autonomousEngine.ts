@@ -3,6 +3,7 @@ import { execFile, spawn, type ChildProcess } from 'child_process';
 import path from 'path';
 import fs from 'fs';
 import pool from './db';
+import { autoDispatch } from '@/lib/dispatch';
 
 interface EngineState {
   isInitialized: boolean;
@@ -190,7 +191,23 @@ export function startAutonomousEngine() {
     }
   });
 
-  // 1. كل 30 دقيقة: الحصاد للمتجرين B و A ومزامنة الطلبيات
+  // إرسال الطلبيات لمورّديها تلقائياً (يُفعَّل لكل مورّد من صفحة الموردين)
+  let dispatchRunning = false;
+  cron.schedule('* * * * *', async () => {
+    if (dispatchRunning) return;
+    dispatchRunning = true;
+    try {
+      const { count, failed } = await autoDispatch();
+      if (count) appendLog(`📨 [DISPATCH] ${count} order(s) sent to suppliers.`);
+      if (failed.length) await sendAutomationAlert(`Supplier dispatch failed: ${failed.join(', ')}`);
+    } catch (error) {
+      appendLog(`❌ [SCHEDULE FAILED] Supplier dispatch: ${(error as Error).message}`);
+    } finally {
+      dispatchRunning = false;
+    }
+  });
+
+  // 1. الحصاد للمتجرين B و A ومزامنة الطلبيات
   // كل 10 دقائق لتصل الطلبيات للمورّد بسرعة؛ لا نكدّس دورة فوق دورة لم تنتهِ
   let harvestRunning = false;
   cron.schedule('*/10 * * * *', async () => {

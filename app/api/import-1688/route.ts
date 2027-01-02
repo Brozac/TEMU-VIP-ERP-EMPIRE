@@ -30,7 +30,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  let body: { urls?: unknown; store?: unknown };
+  let body: { urls?: unknown; store?: unknown; supplierId?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -40,6 +40,7 @@ export async function POST(request: Request) {
   if (store !== 'A' && store !== 'B') {
     return NextResponse.json({ error: 'Store must be A or B.' }, { status: 400 });
   }
+  const supplierId = Number(body.supplierId) || null;
   if (typeof body.urls !== 'string') {
     return NextResponse.json({ error: 'Paste at least one 1688 product link.' }, { status: 400 });
   }
@@ -57,13 +58,14 @@ export async function POST(request: Request) {
   const list = [...ids];
   try {
     const result = await pool.query(
-      `INSERT INTO import_queue (product_id, url, store_type)
-       SELECT id, 'https://detail.1688.com/offer/' || id || '.html', $2
+      `INSERT INTO import_queue (product_id, url, store_type, supplier_id)
+       SELECT id, 'https://detail.1688.com/offer/' || id || '.html', $2, $3::int
        FROM unnest($1::text[]) AS id
        ON CONFLICT (product_id) DO UPDATE
-       SET store_type = EXCLUDED.store_type, status = 'pending', attempts = 0, error = NULL, updated_at = NOW()
+       SET store_type = EXCLUDED.store_type,
+           supplier_id = COALESCE(EXCLUDED.supplier_id, import_queue.supplier_id), status = 'pending', attempts = 0, error = NULL, updated_at = NOW()
        WHERE import_queue.status <> 'pending'`,
-      [list, store]
+      [list, store, supplierId]
     );
     return NextResponse.json({ queued: result.rowCount, invalid });
   } catch (error) {

@@ -427,7 +427,7 @@ const MAX_ATTEMPTS = 3;
 // وضع الطابور: يعالج روابط لوحة التحكم ويسجل حالة كل رابط
 async function runQueue() {
   const { rows } = await pool.query(`
-    SELECT product_id, url, store_type, attempts FROM import_queue
+    SELECT product_id, url, store_type, attempts, supplier_id FROM import_queue
     WHERE status = 'pending' AND (attempts = 0 OR updated_at < NOW() - INTERVAL '5 minutes')
     ORDER BY created_at LIMIT 20`);
   let consecutiveFailures = 0;
@@ -439,6 +439,11 @@ async function runQueue() {
     const result = existing.rows.length
       ? { status: 'duplicate', sku }
       : await processUrl(job.url);
+
+    // ربط المنتج بالمورّد المختار وقت الاستيراد
+    if (job.supplier_id && result.sku) {
+      await pool.query('UPDATE products SET supplier_id = $1 WHERE sku = $2', [job.supplier_id, result.sku]);
+    }
 
     const attempts = job.attempts + 1;
     const status = result.status !== 'retry' ? result.status : attempts >= MAX_ATTEMPTS ? 'failed' : 'pending';

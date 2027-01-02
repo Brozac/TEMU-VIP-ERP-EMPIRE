@@ -27,6 +27,8 @@ export default function Import1688Form() {
   const [urls, setUrls] = useState('');
   const [store, setStore] = useState<Store>('B');
   const [jobs, setJobs] = useState<Job[]>([]);
+  const [suppliers, setSuppliers] = useState<{ id: number; name: string }[]>([]);
+  const [supplierId, setSupplierId] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const doneCount = useRef<number | null>(null);
@@ -55,6 +57,13 @@ export default function Import1688Form() {
     };
   }, [load]);
 
+  useEffect(() => {
+    fetch('/api/suppliers', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => data && setSuppliers(data.suppliers))
+      .catch(() => undefined);
+  }, []);
+
   const submit = async (links: string, target: Store) => {
     setBusy(true);
     setMessage('');
@@ -62,7 +71,7 @@ export default function Import1688Form() {
       const res = await fetch('/api/import-1688', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ urls: links, store: target }),
+        body: JSON.stringify({ urls: links, store: target, supplierId: Number(supplierId) || null }),
       });
       const data = await res.json();
       if (!res.ok) return setMessage(data.error || 'Server error');
@@ -101,6 +110,16 @@ export default function Import1688Form() {
         }}
         className="flex flex-col gap-3"
       >
+        <select
+          value={supplierId}
+          onChange={(event) => setSupplierId(event.target.value)}
+          className="w-full p-3 rounded-xl border border-indigo-200 bg-white text-sm text-gray-800"
+        >
+          <option value="">Supplier: none (orders will not be auto-sent)</option>
+          {suppliers.map((s) => (
+            <option key={s.id} value={s.id}>Supplier: {s.name}</option>
+          ))}
+        </select>
         <textarea
           rows={4}
           required

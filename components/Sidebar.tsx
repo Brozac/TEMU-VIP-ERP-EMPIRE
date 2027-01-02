@@ -17,6 +17,7 @@ export default function Sidebar() {
   const navItems = [
     { name: 'Dashboard Overview', href: '/dashboard', icon: '📊' },
     { name: 'Products Catalog', href: '/dashboard/products', icon: '📦' },
+    { name: 'الموردون', href: '/dashboard/suppliers', icon: '🏭' },
     { name: 'طلبيات المورّد', href: '/dashboard/dispatch', icon: '📨' },
     { name: 'Purchase Orders (China)', href: '/dashboard/purchases', icon: '🚢' },
     { name: 'Order History & Sales', href: '/dashboard/orders', icon: '🛒' },

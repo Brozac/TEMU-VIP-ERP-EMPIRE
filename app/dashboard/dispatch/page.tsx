@@ -16,11 +16,15 @@ interface Row {
   source_url: string | null;
   ordered_at: string | null;
   sent_at: string | null;
+  supplier_id: number | null;
+  supplier_name: string | null;
+  supplier_telegram: boolean;
 }
 
 interface Data {
   drafts: Row[];
   sent: Row[];
+  suppliers: { id: number; name: string; last_error: string | null }[];
   config: { telegram: boolean; autoJit: boolean; jitStatusesA: boolean; jitStatusesB: boolean };
 }
 
@@ -33,7 +37,7 @@ function OrderTable({ rows, sent }: { rows: Row[]; sent?: boolean }) {
       <table className="w-full text-right text-sm text-gray-800">
         <thead className="bg-gray-50 text-xs text-gray-500">
           <tr>
-            {['#', 'المنتج', 'الكمية', 'المتجر', 'طلبية Temu', sent ? 'أُرسلت' : 'وقت الطلب', 'التكلفة المستهدفة', '1688'].map(
+            {['#', 'المنتج', 'المورّد', 'الكمية', 'المتجر', 'طلبية Temu', sent ? 'أُرسلت' : 'وقت الطلب', 'التكلفة المستهدفة', '1688'].map(
               (label) => (
                 <th key={label} className="px-3 py-3 font-semibold">{label}</th>
               )
@@ -58,6 +62,9 @@ function OrderTable({ rows, sent }: { rows: Row[]; sent?: boolean }) {
                     <div className="font-mono text-xs text-gray-400" dir="ltr">{row.order_sku ?? row.sku}</div>
                   </div>
                 </div>
+              </td>
+              <td className="px-3 py-3 font-semibold">
+                {row.supplier_name ?? <a href="/dashboard/suppliers" className="text-amber-600 underline">بلا مورّد</a>}
               </td>
               <td className="px-3 py-3 text-lg font-black">{row.quantity}</td>
               <td className="px-3 py-3 font-bold">{row.store_type ?? '-'}</td>
@@ -105,7 +112,10 @@ export default function DispatchPage() {
     };
   }, [load]);
 
-  const ready = data?.drafts.filter((row) => row.sku) ?? [];
+  const [supplier, setSupplier] = useState(0);
+  const drafts = data?.drafts.filter((row) => !supplier || row.supplier_id === supplier) ?? [];
+  const ready = drafts.filter((row) => row.sku);
+  const sendable = ready.filter((row) => row.supplier_telegram);
 
   const post = async (action: 'send' | 'mark', ids: string[]) => {
     setBusy(action);
@@ -147,7 +157,7 @@ export default function DispatchPage() {
   const downloadCsv = () => {
     setExported(ready.map((row) => row.id));
     const link = document.createElement('a');
-    link.href = '/api/dispatch?format=csv';
+    link.href = `/api/dispatch?format=csv&supplier=${supplier}`;
     link.download = '';
     link.click();
   };
@@ -164,6 +174,17 @@ export default function DispatchPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <select
+            value={supplier}
+            onChange={(e) => {
+              setSupplier(Number(e.target.value));
+              setExported([]);
+            }}
+            className={`${button} border border-gray-300 bg-white text-gray-700`}
+          >
+            <option value={0}>كل الموردين</option>
+            {data?.suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
           <button onClick={fetchNow} disabled={!!busy} className={`${button} border border-gray-300 bg-white text-gray-700`}>
             🔄 اجلب الآن
           </button>
@@ -176,11 +197,11 @@ export default function DispatchPage() {
             </button>
           )}
           <button
-            onClick={() => post('send', ready.map((row) => row.id))}
-            disabled={!!busy || !ready.length || !data?.config.telegram}
+            onClick={() => post('send', sendable.map((row) => row.id))}
+            disabled={!!busy || !sendable.length || !data?.config.telegram}
             className={`${button} bg-indigo-600 text-white shadow`}
           >
-            {busy === 'send' ? 'جاري الإرسال...' : `🚀 ابعث الكل للمورّد (${ready.length})`}
+            {busy === 'send' ? 'جاري الإرسال...' : `🚀 ابعث للموردين (${sendable.length})`}
           </button>
         </div>
       </div>
@@ -192,14 +213,20 @@ export default function DispatchPage() {
           {!data.config.autoJit && <li>AUTO_JIT_ENABLED=false: الطلبيات لا تُضاف للقائمة.</li>}
           {!data.config.jitStatusesA && <li>المتجر A: املأ TEMU_JIT_ELIGIBLE_ORDER_STATUSES_A في .env وإلا لن تظهر طلبياته.</li>}
           {!data.config.jitStatusesB && <li>المتجر B: املأ TEMU_JIT_ELIGIBLE_ORDER_STATUSES_B في .env وإلا لن تظهر طلبياته.</li>}
-          {!data.config.telegram && <li>زر الإرسال يحتاج TELEGRAM_SUPPLIER_CHAT_ID. يمكنك استعمال ملف CSV.</li>}
+          {!data.config.telegram && <li>الإرسال يحتاج TELEGRAM_BOT_TOKEN. يمكنك استعمال ملف CSV.</li>}
         </ul>
       )}
 
+      {data?.suppliers.filter((s) => s.last_error).map((s) => (
+        <div key={s.id} className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+          فشل الإرسال إلى {s.name}: {s.last_error}
+        </div>
+      ))}
+
       {!data ? (
         <p className="text-sm text-gray-500">جاري التحميل...</p>
-      ) : data.drafts.length ? (
-        <OrderTable rows={data.drafts} />
+      ) : drafts.length ? (
+        <OrderTable rows={drafts} />
       ) : (
         <p className="rounded-xl border border-dashed border-gray-300 p-8 text-center text-sm text-gray-500">
           لا توجد طلبيات تنتظر الإرسال.
