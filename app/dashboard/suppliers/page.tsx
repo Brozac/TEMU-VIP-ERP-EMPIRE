@@ -59,6 +59,7 @@ export default function SuppliersPage() {
         return false;
       }
       await load();
+      if (data.queued !== undefined) setMessage(`جاري جلب موردي ${data.queued} منتج. يتم خلال دقائق.`);
       return true;
     } catch {
       setMessage('تعذّر الاتصال بالسيرفر.');
@@ -85,7 +86,7 @@ export default function SuppliersPage() {
         <p className="text-sm text-gray-500">كل منتج مربوط بمورّده، وطلبيته المدفوعة تُرسل له وحدها.</p>
       </div>
 
-      {message && <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{message}</div>}
+      {message && <div className="rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm text-gray-800">{message}</div>}
 
       <form onSubmit={save} className="flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 bg-white p-4">
         <input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="اسم المورّد" className={input} />
@@ -129,6 +130,13 @@ export default function SuppliersPage() {
           <h2 className="text-lg font-bold text-gray-900">
             ربط المنتجات (بلا مورّد: {products.filter((p) => !p.supplier_id).length})
           </h2>
+          <button
+            onClick={() => call('POST', { action: 'backfill' })}
+            disabled={!products.some((p) => !p.supplier_id)}
+            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-40"
+          >
+            🔎 اجلب الموردين من 1688
+          </button>
           <select value="" disabled={!selected.length} onChange={(e) => assign(e.target.value)} className={`${input} disabled:opacity-40`}>
             <option value="">اربط المحدد ({selected.length}) بـ...</option>
             {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}

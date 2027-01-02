@@ -14,6 +14,7 @@ interface Product {
   total_sold?: number;
   store_type?: string;
   source_sku?: string;
+  supplier_name?: string | null;
   variants?: any;
   temu_goods_id?: string;
   temu_sync_required?: boolean;
@@ -185,6 +186,9 @@ export default function ProductsClient({ products = [] }: { products: Product[] 
                     {/* الـ SKU والـ Source */}
                     <td className="px-6 py-4 font-mono text-xs text-gray-600">
                       <div className="font-bold text-gray-800">{product.sku}</div>
+                      <div className={`text-[10px] mt-0.5 ${product.supplier_name ? 'text-emerald-600' : 'text-amber-600'}`} dir="auto">
+                        🏭 {product.supplier_name || 'بلا مورّد'}
+                      </div>
                       {product.source_sku && (
                         <div className="text-[10px] text-indigo-500 mt-0.5" title="Source SKU from 1688">
                           Src: {product.source_sku}

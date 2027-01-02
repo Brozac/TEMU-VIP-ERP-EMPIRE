@@ -13,6 +13,7 @@ require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 const { cleanProductTitle, isJunkProduct } = require('./utils/productGuard');
 const logger = require('./utils/logger');
 const { sendTelegramAlert } = require('./utils/telegramAlert');
+const { extractSeller, linkSupplier } = require('./utils/supplier');
 
 const fetch = globalThis.fetch || require('node-fetch');
 const pool = new Pool({ 
@@ -230,7 +231,21 @@ function setStore(store) {
 
 const failed = (error) => ({ status: 'retry', error });
 
-async function processUrl(url) {
+// المورّد يأتي من 1688 مع المنتج. فشل الربط لا يُسقط المنتج المحفوظ
+async function attachSupplier(sku, data) {
+  try {
+    const seller = extractSeller(data);
+    if (seller) return await linkSupplier(pool, sku, seller);
+    // نحتفظ بآخر رد بلا بائع لمعرفة أسماء الحقول الفعلية
+    fs.mkdirSync(path.dirname(DETAILS_LOG), { recursive: true });
+    fs.writeFileSync(path.join(path.dirname(DETAILS_LOG), '1688_no_seller.json'), JSON.stringify(data, null, 2));
+    logger.warn(`No seller found in 1688 response for ${sku}. Saved to data/1688_no_seller.json`);
+  } catch (error) {
+    logger.warn('Supplier link failed', { sku, error: error.message });
+  }
+}
+
+async function processUrl(url, { autoSupplier = true } = {}) {
   const match = url.match(/offer\/(\d+)\.html/) || url.match(/itemId=(\d+)/) || url.match(/offerId=(\d+)/);
   const productId = match ? match[1] : null;
   if (!productId) {
@@ -368,6 +383,8 @@ JSON Format:
       JSON.stringify(productDetails)
     ]);
 
+    if (autoSupplier) await attachSupplier(generatedSKU, itemData);
+
     appendDetailsLog({ sku: generatedSKU, url, title: finalTitle, store: TARGET_STORE, timestamp: new Date().toISOString() });
     logger.info(`✅ [SAVED] SKU: ${generatedSKU} | Store: ${TARGET_STORE} | Price: $${sellingPriceUSD} (${CONFIG.multiplier}x)`);
     return { status: 'done', sku: generatedSKU };
@@ -435,10 +452,24 @@ async function runQueue() {
   for (const [i, job] of rows.entries()) {
     setStore(job.store_type);
     const sku = resolveSku(job.product_id);
-    const existing = await pool.query('SELECT 1 FROM products WHERE sku = $1', [sku]);
-    const result = existing.rows.length
-      ? { status: 'duplicate', sku }
-      : await processUrl(job.url);
+    const existing = await pool.query('SELECT supplier_id FROM products WHERE sku = $1', [sku]);
+    let fetched = true;
+    let result;
+    if (!existing.rows.length) {
+      result = await processUrl(job.url, { autoSupplier: !job.supplier_id });
+    } else if (!existing.rows[0].supplier_id && !job.supplier_id) {
+      // منتج قديم بلا مورّد: نجلب بائعه فقط دون المساس ببياناته
+      try {
+        const data = await fetch1688WithRetry(job.product_id);
+        if (data) await attachSupplier(sku, data.data || data.result || data.item || data);
+        result = data ? { status: 'duplicate', sku } : failed('1688 API rate limit');
+      } catch (error) {
+        result = failed(error.message);
+      }
+    } else {
+      fetched = false;
+      result = { status: 'duplicate', sku };
+    }
 
     // ربط المنتج بالمورّد المختار وقت الاستيراد
     if (job.supplier_id && result.sku) {
@@ -460,7 +491,7 @@ async function runQueue() {
       logger.error('Import queue paused after 3 consecutive failures', { error: result.error });
       break;
     }
-    if (i < rows.length - 1 && result.status !== 'duplicate') await sleep(CONFIG.apiDelay);
+    if (i < rows.length - 1 && fetched) await sleep(CONFIG.apiDelay);
   }
 }
 

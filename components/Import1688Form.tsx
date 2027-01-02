@@ -115,7 +115,7 @@ export default function Import1688Form() {
           onChange={(event) => setSupplierId(event.target.value)}
           className="w-full p-3 rounded-xl border border-indigo-200 bg-white text-sm text-gray-800"
         >
-          <option value="">Supplier: none (orders will not be auto-sent)</option>
+          <option value="">Supplier: automatic from 1688</option>
           {suppliers.map((s) => (
             <option key={s.id} value={s.id}>Supplier: {s.name}</option>
           ))}

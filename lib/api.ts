@@ -100,6 +100,7 @@ export async function getProductsList(storeType?: string) {
         p.source_sku,
         p.temu_goods_id,
         p.temu_sync_required,
+        (SELECT name FROM suppliers WHERE suppliers.id = p.supplier_id) as supplier_name,
         COALESCE(SUM(s.quantity), 0)::int as total_sold,
         MAX(s.order_date) as last_sold_date
       FROM products p
@@ -114,7 +115,7 @@ export async function getProductsList(storeType?: string) {
     }
 
     query += `
-      GROUP BY p.sku, p.title, p.image_url, p.variants, p.selling_price, p.stock_quantity, p.store_type, p.source_sku, p.temu_goods_id, p.temu_sync_required
+      GROUP BY p.sku, p.title, p.image_url, p.variants, p.selling_price, p.stock_quantity, p.store_type, p.source_sku, p.temu_goods_id, p.temu_sync_required, p.supplier_id
       ORDER BY total_sold DESC, p.created_at DESC
       LIMIT 500; -- رفع الحد لضمان ظهور الكتالوج كاملاً
     `;

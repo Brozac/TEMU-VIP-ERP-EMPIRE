@@ -42,7 +42,9 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const data = parseSupplier(await request.json().catch(() => null));
+  const body = await request.json().catch(() => null);
+  if (body?.action === 'backfill') return guard(backfill);
+  const data = parseSupplier(body);
   if ('error' in data) return bad(data.error!);
   return guard(async () => {
     await pool.query('INSERT INTO suppliers (name, telegram_chat_id, auto_send) VALUES ($1, $2, $3)', [
@@ -62,13 +64,31 @@ export async function PUT(request: Request) {
     // إعادة تفعيل التلقائي تبدأ من الآن، وتعديل البيانات يمسح آخر خطأ
     await pool.query(
       `UPDATE suppliers SET name = $2, telegram_chat_id = $3,
-         auto_since = CASE WHEN $4 AND NOT auto_send THEN NOW() ELSE auto_since END,
+         auto_since = CASE WHEN $4 AND (NOT auto_send OR telegram_chat_id IS NULL) THEN NOW() ELSE auto_since END,
          auto_send = $4, last_error = NULL, failed_at = NULL
        WHERE id = $1`,
       [id, data.name, data.chatId, data.autoSend]
     );
     return NextResponse.json({ success: true });
   });
+}
+
+// إعادة استيراد روابط المنتجات بلا مورّد لجلب بائعيها من 1688
+async function backfill() {
+  const result = await pool.query(
+    `INSERT INTO import_queue (product_id, url, store_type)
+     SELECT DISTINCT ON (offer) offer, 'https://detail.1688.com/offer/' || offer || '.html', store_type
+     FROM (
+       SELECT substring(product_details->>'source_url' from '(?:offer/|itemId=|offerId=)([0-9]{6,30})') AS offer,
+              CASE WHEN store_type = 'A' THEN 'A' ELSE 'B' END AS store_type
+       FROM products WHERE supplier_id IS NULL
+     ) missing
+     WHERE offer IS NOT NULL
+     ON CONFLICT (product_id) DO UPDATE
+     SET status = 'pending', attempts = 0, error = NULL, supplier_id = NULL, updated_at = NOW()
+     WHERE import_queue.status <> 'pending'`
+  );
+  return NextResponse.json({ queued: result.rowCount });
 }
 
 // ربط منتجات بمورّد (أو فك الربط)
